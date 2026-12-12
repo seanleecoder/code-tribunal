@@ -11,7 +11,7 @@ rather than archived. `git log` holds them, and a completed spec describes work
 already visible in the code, tests, and [`CHANGELOG.md`](../../CHANGELOG.md).
 Read those for current behavior.
 
-Last reviewed against main at `828c074` on 2026-11-27. Decisions about shipped
+Last reviewed against main at `645ba6f` on 2026-12-12. Decisions about shipped
 work were pruned from this page on 2026-11-15; the previous revision in git
 history holds the full 2026-10-13 to 2026-10-26 log and the completed release
 sequence.
@@ -67,6 +67,13 @@ unanchored advisories and review-scope exclusions. They are not on the roadmap.
 | Deferred output-format calls | Close two as overtaken | Claude keeps stream-json and OpenCode stays text-answer; see the [simplification audit](simplification-audit/README.md). Structured-only Codex stays deferred. |
 | Cursor investment | Pin refresh plus scoped evidence | After the next `cursor-agent.pin` refresh: drop `--sandbox disabled` if the nested-container sandbox works, otherwise one deny-policy probe; a structured codec and canary witness only if the pinned CLI reports correlatable tool outcomes. Cursor stays opt-in. |
 | Self-review Cursor model | Keep `grok-4.7-high-fast` | This repository's self-review runs are not evidence for the documented Value/Balance `grok-4.7-medium` route. |
+
+## Post-3.1.2 decisions (2026-12-12)
+
+| Question | Decision | Consequence |
+|---|---|---|
+| Cursor Agent 2026.12.10-bbb5732 | Defer | The package names the macOS-only SEA binaries from two bundles, so the image's single-chunk pruning guard fails. Leave the guard unchanged and keep 2026.11.22-e9042b2. |
+| Cursor sandbox and deny probe | Keep `--sandbox disabled`; the gap stays open | Probe [run 48988883449](https://github.com/seanleecoder/code-tribunal/actions/runs/48988883449) was inconclusive: a clean filesystem, unwitnessed refusals, and a sandbox that did not start. Cursor stays opt-in. |
 
 ## Repository-tool health decisions (2026-11-26)
 
