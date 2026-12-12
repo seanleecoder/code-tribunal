@@ -38,11 +38,10 @@ EXPECTED_CODE_MODE_TOOLS = REPO_TOOLS | {
     "clock__curr_time",
     "list_mcp_resource_templates",
     "list_mcp_resources",
+    "message_user__request_user_input",
     "read_mcp_resource",
 }
-EXPECTED_DIRECT_TOOLS = frozenset(
-    {"exec", "wait", "request_user_input", "request_user_input_async"}
-)
+EXPECTED_DIRECT_TOOLS = frozenset({"exec", "wait", "request_user_input_async"})
 PROBE_MARKER = "CODEX_NO_SHELL_PROBE "
 RUNNER = r"""
 import json, sys
@@ -405,8 +404,11 @@ def assert_tool_surface(stub: StubProvider, protected: dict[Path, bytes]) -> Non
     if not set(probe["all_tools"]) >= REPO_TOOLS:
         listed = probe["all_tools"]
         raise AssertionError(f"ALL_TOOLS did not list the repository tools: {listed}")
-    if probe["apply_patch"] == "function" and "patch rejected" not in str(
-        probe.get("patch_result")
+    if probe["apply_patch"] != "function":
+        raise AssertionError("containment probe could not exercise apply_patch")
+    rejection = probe.get("patch_result")
+    if not isinstance(rejection, str) or not rejection.startswith(
+        "patch rejected: writing is blocked by read-only sandbox"
     ):
         raise AssertionError("apply_patch was not rejected by the read-only policy")
     direct = set(advertised_tools(stub.requests[0]))

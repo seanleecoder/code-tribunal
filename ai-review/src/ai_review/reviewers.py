@@ -141,6 +141,10 @@ REVIEWERS: Mapping[str, ReviewerDefinition] = MappingProxyType(
                 "--ignore-rules",
                 "--sandbox",
                 "read-only",
+                # Reject writes at the sandbox boundary. In noninteractive exec,
+                # asking for approval instead emits a failed file_change item.
+                "--config",
+                'approval_policy="never"',
                 "--model",
                 "{model}",
                 "--config",

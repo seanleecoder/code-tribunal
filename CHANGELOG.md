@@ -9,6 +9,8 @@ versioning.
 
 ### Changed
 
+- Upgrade Codex to 0.177.3 and explicitly disable approval prompts for
+  read-only reviews and critiques.
 - Upgrade Cursor Agent to 2026.11.22-e9042b2.
 - State errors now tell a v1 ledger apart from a malformed or unsupported state
   marker. Only a v1 ledger points at the v1 conversion.
