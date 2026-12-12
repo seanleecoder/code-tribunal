@@ -1,6 +1,6 @@
 # ADR-0004 — Simplified release process and installation direction
 
-- **Status:** Accepted on 2026-10-18; decision 9 amended on 2026-10-18
+- **Status:** Accepted on 2026-10-18. Decision 9 amended on 2026-10-18 and 2026-12-12.
 - **Date:** 2026-10-14
 - **Decision:** Simplification audit S01, with N01 (supply-chain pins) and N03 (GitHub
   installation)
@@ -178,20 +178,24 @@ are not re-described.
 >   and `lychee.pin` stay, with `lychee.pin` as the only digest authority; the pin
 >   checker's duplicate copy goes.
 > - **No Renovate regex managers for the `.pin` files.** Renovate cannot recompute
->   their SHA-256s. ripgrep follows the release the pinned OpenCode would fetch, not
->   upstream's latest, and Cursor's download host has no datasource. Both stay on the
->   manual refresh steps. An OpenCode bump does not touch `ripgrep.pin`: the reviewer
->   image build flags drift when the locked OpenCode no longer embeds the pinned
->   ripgrep release name and archive checksum (`SUPPLY_CHAIN.md` step 6).
+>   their SHA-256s. Cursor's download host has no datasource, so its pin
+>   stays on the manual refresh process.
 >
 > Renovate runs as the hosted Mend app with only `renovate.json` in the repository.
 > zizmor runs offline in `make quality` and online in CI, where
 > `ref-version-mismatch` can resolve tags. N01 ships in its own pull request before
 > the cutover, because it does not depend on the release-authority change.
 
+> **Amendment (2026-12-12) — shared ripgrep.** The Codex platform package
+> already ships ripgrep under its npm integrity lock. Use that executable for
+> both Codex and OpenCode, superseding the separate download and manual pin
+> that tracked OpenCode's fallback version. A Codex upgrade can now change
+> search behavior for both reviewers. The image build verifies the shared
+> link and the offline preflight exercises real searches through both clients.
+
 - **Updates:** Renovate replaces the manual seven-step pin refresh. It covers npm
-  lockfiles, Dockerfile digests including `ARG` defaults, action SHAs, pip
-  constraints, and regex managers for `.pin` files.
+  lockfiles, Dockerfile digests including `ARG` defaults, action SHAs and pip
+  constraints. Cursor and Lychee retain manual pins.
 - **Workflow pin lint:** zizmor (`unpinned-uses`, `unpinned-images`,
   `ref-version-mismatch`) replaces the workflow-file part of
   `check_supply_chain_pins.py`. zizmor audits GitHub Actions workflows only. It
@@ -201,13 +205,11 @@ are not re-described.
   - **Dockerfile digests.** Every `FROM` line in `base.Dockerfile` and
     `reviewer.Dockerfile` must reference an image by `@sha256:` digest, or a
     build argument whose default does. The reviewer's `ARG AI_REVIEW_BASE_IMAGE`
-    default must be digest-pinned and identical to the base `FROM`. Generalizing
-    from today's per-image patterns to every `FROM` also covers the two
-    `debian:trixie-slim` stages (`cursor-cli`, `ripgrep-bin`), which are pinned
-    but currently unchecked.
+    default must be digest-pinned and identical to the base `FROM`. The same
+    digest requirement covers the `debian:trixie-slim` Cursor builder.
   - GitHub/GitLab image-pin equality.
   - `npm ci` and the pip `--constraint` usage in the Dockerfiles.
-  - Placeholder rejection in the `.pin` files.
+  - Placeholder rejection in `cursor-agent.pin`.
 
   No off-the-shelf Dockerfile linter replaces these checks: hadolint's DL3007 only
   rejects `latest`. Adopting one later requires showing it rejects every mutable

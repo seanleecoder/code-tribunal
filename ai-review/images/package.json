@@ -6,6 +6,6 @@
   "dependencies": {
     "@anthropic-ai/claude-code": "2.1.346",
     "@openai/codex": "0.177.3",
-    "@opencode/cli": "2.4.3"
+    "@opencode/cli": "2.5.1"
   }
 }

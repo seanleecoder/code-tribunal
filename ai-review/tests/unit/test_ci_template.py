@@ -617,7 +617,7 @@ class GitLabCiTemplateTests(unittest.TestCase):
 
         It lives in build-preflight rather than a separate job: a separate job could
         only consume the image artifact, which is not uploaded for pull requests, so
-        the probe would skip exactly the runs where a ripgrep.pin or adapter change is
+        the probe would skip exactly the runs where a CLI or adapter change is
         under review. In build-preflight it gates merge, and publish's need on that
         job makes it gate publication too.
         """
@@ -712,18 +712,14 @@ class GitLabCiTemplateTests(unittest.TestCase):
         self.assertIn("""printf '%s\\n' "$serve_help" | grep -F -- '--stdio'""", text)
         self.assertIn("""printf '%s\\n' "$serve_help" | grep -F -- '--hostname'""", text)
         self.assertIn("""printf '%s\\n' "$serve_help" | grep -F -- '--port'""", text)
-        # OpenCode resolves which("rg") first and otherwise downloads an
-        # runtime ripgrep at review time. The build must prove the pinned
-        # binary is what resolves on the adapter's forwarded PATH.
-        self.assertIn("rg --version", text)
-        self.assertIn("COPY --from=ripgrep-bin /opt/ripgrep/rg /usr/local/bin/rg", text)
+        # Both reviewers share the locked Codex package's rg.
+        self.assertIn('rg="$cx/$(json_get "$cx/codex-package.json" pathDir)/rg"', text)
+        self.assertIn('require_elf "$rg"', text)
+        self.assertIn('ln -s "$rg" /usr/local/bin/rg', text)
         self.assertIn('test "$resolved" = "/usr/local/bin/rg"', text)
         self.assertIn("env -i PATH=/usr/local/bin:/usr/bin:/bin sh -c 'command -v rg'", text)
-        self.assertIn('rg --version | grep -F -- "ripgrep $version"', text)
-        self.assertIn("sha256sum -c -", text)
-        # The ripgrep drift check (SUPPLY_CHAIN.md step 6).
-        self.assertIn('for embedded in "ripgrep-$version-" "$sha256"; do', text)
-        self.assertIn("in locked OpenCode; investigate", text)
+        self.assertIn('test "$resolved" -ef "$rg"', text)
+        self.assertIn('"$resolved" --version', text)
         self.assertNotIn("opencode --pure run --help 2>&1 | grep -F -- '--title'", text)
 
     def test_templates_do_not_reference_antigravity_or_agy(self) -> None:

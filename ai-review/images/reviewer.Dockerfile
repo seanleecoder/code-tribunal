@@ -22,10 +22,6 @@ RUN set -eu; \
     rm -r "$nm"/@anthropic-ai/claude-code-linux-* "$nm"/@opencode/cli-linux-*; \
     rm -r "$cx/codex-resources/voice"
 
-# Deliberately parallel to the ripgrep-bin stage below (same pin contract: presence
-# checks, placeholder rejection, pinned URL, checksum, extract). The two stay
-# duplicated rather than sharing a base stage so a change to one pinned artifact's
-# verification cannot silently alter the other's.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS cursor-cli
 
 WORKDIR /opt/cursor-agent-src
@@ -61,31 +57,6 @@ RUN set -eu; \
     fi; \
     rm cursor-agent-sea cursor-agent-worker-sea
 
-# Deliberately parallel to the cursor-cli stage above; see the comment there for why
-# the verification bodies are not shared.
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS ripgrep-bin
-
-WORKDIR /opt/ripgrep-src
-COPY ai-review/images/ripgrep.pin ./ripgrep.pin
-RUN set -eu; \
-    . ./ripgrep.pin; \
-    test -n "$version"; test -n "$url"; test -n "$sha256"; test -n "$binary_sha256"; \
-    if [ "$sha256" = "0000000000000000000000000000000000000000000000000000000000000000" ]; then \
-      echo "ripgrep.pin must be refreshed with the artifact sha256 before building" >&2; exit 1; \
-    fi; \
-    if [ "$binary_sha256" = "0000000000000000000000000000000000000000000000000000000000000000" ]; then \
-      echo "ripgrep.pin must be refreshed with the binary_sha256 before building" >&2; exit 1; \
-    fi; \
-    apt-get update; apt-get install -y --no-install-recommends ca-certificates curl tar; rm -rf /var/lib/apt/lists/*; \
-    curl -fL "$url" -o ripgrep.tar.gz; \
-    echo "$sha256  ripgrep.tar.gz" | sha256sum -c -; \
-    mkdir -p /opt/ripgrep; \
-    tar -xzf ripgrep.tar.gz -C /opt/ripgrep --strip-components=1; \
-    test -f /opt/ripgrep/rg; \
-    chmod 0755 /opt/ripgrep/rg; \
-    echo "$binary_sha256  /opt/ripgrep/rg" | sha256sum -c -; \
-    /opt/ripgrep/rg --version
-
 FROM ${AI_REVIEW_BASE_IMAGE}
 
 ARG CLAUDE_NPM_PACKAGE=@anthropic-ai/claude-code
@@ -97,7 +68,6 @@ ARG CODEX_VENDOR
 # launched natively below, and cursor-agent runs its own bundled node.
 COPY --from=reviewer-clis /opt/ai-review/reviewer-clis/node_modules /usr/local/lib/node_modules
 COPY --from=cursor-cli /usr/local/cursor-agent /usr/local/cursor-agent
-COPY --from=ripgrep-bin /opt/ripgrep/rg /usr/local/bin/rg
 
 RUN ln -sf /usr/local/cursor-agent/cursor-agent /usr/local/bin/cursor-agent \
     && if [ ! -e /usr/local/bin/agent ]; then ln -sf /usr/local/cursor-agent/cursor-agent /usr/local/bin/agent; fi
@@ -123,10 +93,18 @@ RUN set -eu; \
     cx="$nm/$CODEX_VENDOR"; \
     entry="$cx/$(json_get "$cx/codex-package.json" entrypoint)"; \
     require_elf "$entry"; \
-    # Both binaries come from the same npm-integrity-verified platform package.
     test -x "$cx/bin/codex-code-mode-host"; \
     require_elf "$cx/bin/codex-code-mode-host"; \
     wc -c "$cx/bin/codex-code-mode-host"; \
+    # Both reviewers use the rg shipped in the locked Codex platform package.
+    rg="$cx/$(json_get "$cx/codex-package.json" pathDir)/rg"; \
+    test -f "$rg"; test -x "$rg"; \
+    require_elf "$rg"; \
+    ln -s "$rg" /usr/local/bin/rg; \
+    resolved="$(env -i PATH=/usr/local/bin:/usr/bin:/bin sh -c 'command -v rg')"; \
+    test "$resolved" = "/usr/local/bin/rg"; \
+    test "$resolved" -ef "$rg"; \
+    "$resolved" --version; \
     printf '%s\n' '#!/bin/sh' \
       'unset CODEX_MANAGED_BY_BUN CODEX_MANAGED_BY_PNPM CODEX_MANAGED_BY_VITE_PLUS' \
       "CODEX_MANAGED_BY_NPM=1 CODEX_MANAGED_PACKAGE_ROOT=$nm/$CODEX_NPM_PACKAGE" \
@@ -134,26 +112,6 @@ RUN set -eu; \
       "exec $entry \"\$@\"" > /usr/local/bin/codex; \
     chmod 0755 /usr/local/bin/codex; \
     if command -v node >/dev/null; then echo "reviewer image must not ship node" >&2; exit 1; fi
-
-# OpenCode's grep/glob tools shell out to ripgrep, resolving which("rg") first and
-# otherwise downloading a checksum-verified copy from GitHub at review time. Prove the
-# pinned binary is the one that will be found, on the PATH the adapter forwards —
-# not merely present somewhere in the image. The binary digest is re-checked here
-# rather than only in the builder stage, because what matters is the identity of
-# the file that ended up on PATH after the COPY, not what was downloaded.
-#
-# The locked OpenCode must still embed the pinned ripgrep release name and archive
-# checksum: a drift signal for ripgrep.pin, see SUPPLY_CHAIN.md step 6.
-RUN --mount=type=bind,source=ai-review/images/ripgrep.pin,target=/tmp/ripgrep.pin set -eu; \
-    resolved="$(env -i PATH=/usr/local/bin:/usr/bin:/bin sh -c 'command -v rg')"; \
-    test "$resolved" = "/usr/local/bin/rg"; \
-    . /tmp/ripgrep.pin; \
-    echo "$binary_sha256  /usr/local/bin/rg" | sha256sum -c -; \
-    rg --version | grep -F -- "ripgrep $version"; \
-    for embedded in "ripgrep-$version-" "$sha256"; do \
-      grep -aqF -- "$embedded" /usr/local/bin/opencode \
-        || { echo "cannot confirm ripgrep $embedded in locked OpenCode; investigate (SUPPLY_CHAIN.md step 6)" >&2; exit 1; }; \
-    done
 
 # Build-time probes share one RUN so a single pair of tmpfs mounts keeps the CLIs'
 # first-run state (install IDs, configs, logs, caches) out of every image layer.

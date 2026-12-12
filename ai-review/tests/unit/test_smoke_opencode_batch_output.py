@@ -21,8 +21,10 @@ smoke = load_repository_script("smoke_opencode_batch_output", SCRIPT)
 def test_rg_audit_wrapper_executes_and_restores_binary(tmp_path: Path, monkeypatch) -> None:
     rg = tmp_path / "rg"
     original = f"#!{sys.executable}\nimport sys\nprint(sys.argv[1])\n"
-    rg.write_text(original)
-    rg.chmod(0o755)
+    vendor = tmp_path / "codex-rg"
+    vendor.write_text(original)
+    vendor.chmod(0o755)
+    rg.symlink_to(vendor)
     monkeypatch.delenv("OPENCODE_PASSWORD", raising=False)
     monkeypatch.delenv("OPENCODE_SERVER_PASSWORD", raising=False)
 
@@ -41,6 +43,7 @@ def test_rg_audit_wrapper_executes_and_restores_binary(tmp_path: Path, monkeypat
         mock.patch.object(smoke, "_prove_batch", side_effect=run_instrumented_rg),
     ):
         smoke._prove_rg_execution_and_credential_scrubbing()
+    assert rg.is_symlink() and rg.samefile(vendor)
     assert rg.read_text() == original
     assert not (tmp_path / "rg-verified").exists()
 

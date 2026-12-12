@@ -8,12 +8,9 @@ in smoke_opencode_batch_output.py, against the real server and a stub provider.
 from __future__ import annotations
 
 import functools
-import hashlib
 import json
 import os
-import re
 import shutil
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -27,14 +24,8 @@ from typing import Any, NoReturn
 FIXED_PATH = "/usr/local/bin:/usr/bin:/bin"
 SMOKE_DIR = Path("/smoke")
 INSTALL_ROOT = Path("/opt/ai-review")
-# Not part of the image: the wrapper mounts this driver and ripgrep.pin here.
-PROBE_ROOT = Path("/probe")
 PROBE_MODEL = "preflight/probe-model"
 PROBE_API_KEY = "sk-or-v1-preflight-probe"
-
-
-def ripgrep_pin_path() -> Path:
-    return PROBE_ROOT / "ripgrep.pin"
 
 
 def python_path() -> str:
@@ -54,22 +45,6 @@ def fail(message: str) -> NoReturn:
     raise SystemExit(f"ERROR: {message}")
 
 
-def _read_pin() -> dict[str, str]:
-    pin: dict[str, str] = {}
-    for line in ripgrep_pin_path().read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if "=" not in line:
-            fail(f"ripgrep.pin line is not key=value: {line!r}")
-        key, value = line.split("=", 1)
-        pin[key] = value
-    for key in ("version", "sha256", "binary_sha256"):
-        if not pin.get(key):
-            fail(f"ripgrep.pin missing {key}")
-    return pin
-
-
 def effective_wildcard_effect(rules: list[Any], permission: str) -> str | None:
     """Read the last matching native v2 wildcard rule; narrow exceptions differ."""
     effect: str | None = None
@@ -85,7 +60,7 @@ def effective_wildcard_effect(rules: list[Any], permission: str) -> str | None:
     return effect
 
 
-def _prove_pinned_rg(pin: dict[str, str], env: dict[str, str]) -> None:
+def _prove_pinned_rg(env: dict[str, str]) -> None:
     decoy = SMOKE_DIR / "decoy-bin"
     decoy.mkdir(parents=True, exist_ok=True)
     decoy_rg = decoy / "rg"
@@ -100,20 +75,6 @@ def _prove_pinned_rg(pin: dict[str, str], env: dict[str, str]) -> None:
             f"rg resolved to {resolved!r}; expected /usr/local/bin/rg on the "
             "server's fixed trusted PATH"
         )
-    # ripgrep.pin carries two digests: `sha256` is the release tarball, verified in
-    # the ripgrep-bin builder stage, and `binary_sha256` is the extracted binary.
-    # This checks the latter, because what has to be trustworthy at review time is
-    # the file that resolves on PATH — not what was downloaded during the build.
-    digest = hashlib.sha256(Path(resolved).read_bytes()).hexdigest()
-    if digest != pin["binary_sha256"]:
-        fail(
-            f"{resolved} hashes to {digest}, not ripgrep.pin's binary_sha256 {pin['binary_sha256']}"
-        )
-    version_line = subprocess.run(
-        [resolved, "--version"], check=True, capture_output=True, text=True
-    ).stdout
-    if not re.search(r"ripgrep " + re.escape(pin["version"]), version_line):
-        fail(f"rg --version {version_line!r} does not report pinned version {pin['version']}")
 
 
 def _prove_pinned_opencode() -> None:
@@ -239,7 +200,7 @@ def _prove_effective_permissions(env: dict[str, str], root: Path) -> None:
 def main() -> int:
     os.environ["PATH"] = FIXED_PATH
     env, root = _client_server_env_and_root()
-    _prove_pinned_rg(_read_pin(), env)
+    _prove_pinned_rg(env)
     _prove_pinned_opencode()
     _prove_effective_permissions(env, root)
     print("opencode search-tool preflight smoke passed")

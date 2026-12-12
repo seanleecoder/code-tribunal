@@ -13,7 +13,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -606,31 +605,21 @@ os.execv({str(original)!r}, [{str(original)!r}, *sys.argv[1:]])
         fail("the real grep invocation did not execute the audited pinned rg")
 
 
-def _prove_rg_absent_is_a_client_failure() -> None:
-    hidden = []
+def _prove_missing_rg_stops_before_provider() -> None:
+    rg = Path("/usr/local/bin/rg")
+    hidden = rg.rename(rg.with_name("rg-preflight-hidden"))
     try:
-        for directory in dict.fromkeys(FIXED_PATH.split(":")):
-            rg = Path(directory) / "rg"
-            if rg.exists():
-                saved = rg.with_name("rg-preflight-hidden")
-                rg.rename(saved)
-                hidden.append((rg, saved))
-        if shutil.which("rg", path=FIXED_PATH) is not None:
-            fail("negative control still has an rg on the trusted PATH")
-        with _StubProvider(
-            probe_batch("review"), steps=[("grep", {"pattern": GREP_MARKER})]
-        ) as stub:
+        with _StubProvider(probe_batch("review")) as stub:
             code, stdout, stderr = _run_client(stub.base_url, "rg-absent")
         if (
-            not stub.requests
-            or code == 0
+            code == 0
             or stdout.strip()
-            or ("downloaded ripgrep at review time" not in stderr)
+            or stub.requests
+            or "expected executable /usr/local/bin/rg on the OpenCode server PATH" not in stderr
         ):
-            fail(f"rg-absent did not fail with the client's download guard: {stderr}")
+            fail(f"missing rg did not stop the client before provider contact: {stderr}")
     finally:
-        for rg, saved in reversed(hidden):
-            saved.rename(rg)
+        hidden.rename(rg)
 
 
 def main() -> int:
@@ -640,6 +629,7 @@ def main() -> int:
         _prove_operational_tool_failure_is_rejected()
         print("opencode tool-fault preflight smoke passed")
         return 0
+    _prove_missing_rg_stops_before_provider()
     _prove_batch("review")
     _prove_batch("critique")
     for effort in sorted(shipped_client().EFFORT_LEVELS):
@@ -649,7 +639,6 @@ def main() -> int:
     _prove_external_and_mutation_denial()
     _prove_benign_tool_outcomes()
     _prove_rg_execution_and_credential_scrubbing()
-    _prove_rg_absent_is_a_client_failure()
     print("opencode batch-output preflight smoke passed")
     return 0
 

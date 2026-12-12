@@ -182,8 +182,7 @@ def _server_log_detail(server_log: _ServerLog) -> str:
 
 
 def _assert_no_ripgrep_fetch(server_log: _ServerLog) -> None:
-    # V2 verifies its downloaded archive, but Tribunal still requires the image's
-    # preinstalled binary and never downloads executable dependencies at runtime.
+    # Reject a runtime download even if the server still produced a usable answer.
     if server_log.ripgrep_fetch is not None:
         raise OpenCodeClientError(
             "opencode downloaded ripgrep at review time instead of using the "
@@ -325,6 +324,11 @@ def _start_server(
     env: dict[str, str],
     server_log: _ServerLog,
 ) -> tuple[subprocess.Popen[str], str, tuple[threading.Thread, ...]]:
+    # Without the image link OpenCode can silently extract its own bundled rg.
+    if _PINNED_OPENCODE_EVIDENCE.exists():
+        rg = _TRUSTED_BIN / "rg"
+        if not rg.is_file() or shutil.which("rg", path=env["PATH"]) != str(rg):
+            raise OpenCodeClientError(f"expected executable {rg} on the OpenCode server PATH")
     process = subprocess.Popen(
         [executable, "serve", "--stdio", "--hostname", _HOST, "--port", "0"],
         cwd=root,

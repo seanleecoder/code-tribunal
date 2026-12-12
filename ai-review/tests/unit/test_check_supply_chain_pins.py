@@ -227,34 +227,18 @@ class SupplyChainPinCheckTests(unittest.TestCase):
         package["dependencies"]["@opencode/cli"] = "^1.0.0"
         self.assertTrue(pins._npm_issues(reviewer, package))
 
-    def test_pin_files_reject_placeholders_and_missing_fields(self) -> None:
-        for name, path in (
-            ("cursor-agent.pin", pins.CURSOR_AGENT_PIN),
-            ("ripgrep.pin", pins.RIPGREP_PIN),
+    def test_cursor_pin_rejects_placeholders_and_missing_fields(self) -> None:
+        text = _read(pins.CURSOR_AGENT_PIN)
+        self.assertEqual(pins._cursor_pin_issues(text), [])
+        values = dict(line.split("=", 1) for line in text.splitlines() if line and line[0] != "#")
+        for mutated in (
+            text.replace(values["sha256"], "0" * 64),
+            text.replace(values["sha256"], values["sha256"].upper()),
+            text.replace(values["url"], "https://example.invalid/latest.tar.gz"),
+            text.replace(f"version={values['version']}\n", ""),
         ):
-            text = _read(path)
-            self.assertEqual(pins._pin_file_issues(name, text), [])
-            values = dict(
-                line.split("=", 1) for line in text.splitlines() if line and line[0] != "#"
-            )
-            mutations = [
-                text.replace(f"sha256={values['sha256']}", "sha256=" + "0" * 64),
-                text.replace(f"sha256={values['sha256']}", "sha256=" + values["sha256"].upper()),
-                text.replace(f"url={values['url']}", "url=https://example.invalid/latest.tar.gz"),
-                text.replace(f"version={values['version']}\n", ""),
-            ]
-            for mutated in mutations:
-                with self.subTest(name=name, mutated=mutated[-200:]):
-                    self.assertTrue(pins._pin_file_issues(name, mutated))
-
-    def test_ripgrep_pin_binary_digest_is_the_extracted_rg(self) -> None:
-        text = _read(pins.RIPGREP_PIN)
-        tarball = text.split("\nsha256=", 1)[1].split("\n", 1)[0]
-        binary = text.split("\nbinary_sha256=", 1)[1].split("\n", 1)[0]
-        self.assertEqual(
-            pins._pin_file_issues("ripgrep.pin", text.replace(binary, tarball)),
-            ["ripgrep.pin binary_sha256 must be the extracted binary, not the archive"],
-        )
+            with self.subTest(mutated=mutated[-200:]):
+                self.assertTrue(pins._cursor_pin_issues(mutated))
 
     def test_reviewer_cli_bump_alone_passes(self) -> None:
         """Renovate bumps a CLI with its lockfile; no .pin file changes with it."""

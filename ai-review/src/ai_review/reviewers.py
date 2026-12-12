@@ -195,7 +195,7 @@ REVIEWERS: Mapping[str, ReviewerDefinition] = MappingProxyType(
             ),
             environment=(
                 # which("rg") must find the image's pinned binary before any
-                # ambient executable or OpenCode's download fallback.
+                # ambient executable or OpenCode's bundled copy.
                 ("PATH", "/usr/local/bin:/usr/bin:/bin"),
                 ("OPENCODE_DISABLE_CLAUDE_CODE", "1"),
                 ("OPENCODE_DISABLE_CLAUDE_CODE_SKILLS", "1"),
