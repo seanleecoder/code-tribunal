@@ -127,9 +127,11 @@ repository-authored search exclusions. The working root sits beneath the isolate
 HOME so ancestor instruction discovery cannot reach the checkout, and project
 configuration discovery is disabled. Cache, state and
 temporary directories are isolated, model fetching and file watching are off,
-and search uses the pinned ripgrep on the fixed image PATH. A runtime ripgrep
-download fails the seat. These are trusted runtime settings, not operator keys;
-project configuration cannot widen them.
+and search uses the same ripgrep executable as Codex. The packaged client
+requires its fixed PATH to select `/usr/local/bin/rg` before starting OpenCode.
+A missing or unusable link fails the seat before provider contact. A runtime
+ripgrep download also fails the seat. Project configuration cannot widen these
+settings.
 
 ### Shipped defaults
 

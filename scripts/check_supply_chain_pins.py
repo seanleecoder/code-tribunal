@@ -5,7 +5,7 @@ Renovate keeps these pins current but never rejects a mutable reference, and
 zizmor (scripts/check_workflow_pins.py) audits only GitHub Actions workflows.
 What remains here is project-specific: Dockerfile digests, the image pins shared
 by the GitHub and GitLab templates, the lockfile and constraint usage in the
-Dockerfiles, and the hand-maintained `.pin` files.
+Dockerfiles, and the hand-maintained Cursor pin.
 
 Stdlib-only: the image publishing workflow runs this before any dependency install.
 """
@@ -28,7 +28,6 @@ PACKAGE_JSON = IMAGES / "package.json"
 PYTHON_CONSTRAINTS = IMAGES / "python-constraints.txt"
 DEV_REQUIREMENTS = ROOT / "requirements-dev.txt"
 CURSOR_AGENT_PIN = IMAGES / "cursor-agent.pin"
-RIPGREP_PIN = IMAGES / "ripgrep.pin"
 
 DIGEST = r"@sha256:[0-9a-f]{64}"
 IMAGE_PIN_KEYS = ("AI_REVIEW_BASE_IMAGE", "AI_REVIEW_REVIEWER_IMAGE", "AI_REVIEW_TRUSTED_IMAGE_SHA")
@@ -43,10 +42,6 @@ EXACT_REQUIREMENT = re.compile(r"[A-Za-z0-9_.-]+==[A-Za-z0-9.!+_-]+")
 CONTAINER_IMAGES = {
     "AI_REVIEW_BASE_IMAGE": ("/ai-review-base:", 3),
     "AI_REVIEW_REVIEWER_IMAGE": ("/ai-review-reviewer:", 2),
-}
-PIN_KEYS = {
-    "cursor-agent.pin": ("version", "url", "sha256"),
-    "ripgrep.pin": ("version", "url", "sha256", "binary_sha256"),
 }
 
 
@@ -257,23 +252,22 @@ def _npm_issues(reviewer: str, package: dict[str, dict[str, str]]) -> list[str]:
     return issues
 
 
-def _pin_file_issues(name: str, text: str) -> list[str]:
-    """Reject placeholders and missing fields in the files Renovate does not update."""
+def _cursor_pin_issues(text: str) -> list[str]:
+    """Reject missing fields and placeholder digests in the Cursor download pin."""
+    name = CURSOR_AGENT_PIN.name
     values: dict[str, str] = {}
     for line in text.splitlines():
         key, separator, value = line.strip().partition("=")
         if separator and not key.startswith("#"):
             values[key] = value
-    issues = [f"{name} missing {key}" for key in PIN_KEYS[name] if not values.get(key)]
-    for key in ("sha256", "binary_sha256"):
-        digest = values.get(key)
-        if digest is not None and (not re.fullmatch(r"[0-9a-f]{64}", digest) or digest == "0" * 64):
-            issues.append(f"{name} {key} must be a real lowercase SHA-256 digest")
+    issues = [
+        f"{name} missing {key}" for key in ("version", "url", "sha256") if not values.get(key)
+    ]
+    digest = values.get("sha256")
+    if digest and (not re.fullmatch(r"[0-9a-f]{64}", digest) or digest == "0" * 64):
+        issues.append(f"{name} sha256 must be a real lowercase SHA-256 digest")
     if values.get("version") and values["version"] not in values.get("url", ""):
         issues.append(f"{name} url must contain the pinned version")
-    binary = values.get("binary_sha256")
-    if binary and binary == values.get("sha256"):
-        issues.append(f"{name} binary_sha256 must be the extracted binary, not the archive")
     return issues
 
 
@@ -292,8 +286,7 @@ def issues() -> list[str]:
         *_exact_requirement_issues("requirements-dev.txt", _read(DEV_REQUIREMENTS), markers=True),
         *_pip_install_issues(base, constraints),
         *_npm_issues(reviewer, package),
-        *_pin_file_issues("cursor-agent.pin", _read(CURSOR_AGENT_PIN)),
-        *_pin_file_issues("ripgrep.pin", _read(RIPGREP_PIN)),
+        *_cursor_pin_issues(_read(CURSOR_AGENT_PIN)),
     ]
 
 

@@ -377,18 +377,50 @@ def fake_process(stdout: str, stderr: str = "") -> mock.Mock:
     return process
 
 
-def test_stdio_startup_and_log_drain(tmp_path: Path) -> None:
+@pytest.mark.parametrize("problem", ["missing", "broken", "non-executable", "shadowed"])
+def test_image_rejects_unusable_rg_before_start(tmp_path: Path, problem: str) -> None:
+    trusted = tmp_path / "bin"
+    trusted.mkdir()
+    vendor = tmp_path / "codex-rg"
+    if problem != "missing":
+        (trusted / "rg").symlink_to(vendor)
+    if problem != "broken":
+        vendor.touch(mode=0o644 if problem == "non-executable" else 0o755)
+    path = str(trusted)
+    if problem == "shadowed":
+        (tmp_path / "rg").touch(mode=0o755)
+        path = os.pathsep.join([str(tmp_path), path])
+    with (
+        mock.patch.object(client, "_TRUSTED_BIN", trusted),
+        mock.patch.object(client, "_PINNED_OPENCODE_EVIDENCE", tmp_path),
+        mock.patch.object(client.subprocess, "Popen") as popen,
+        pytest.raises(
+            client.OpenCodeClientError, match="expected executable .*rg on the OpenCode server PATH"
+        ),
+    ):
+        client._start_server(tmp_path, "/pinned", {"PATH": path}, client._ServerLog())
+    popen.assert_not_called()
+
+
+@pytest.mark.parametrize("packaged", [False, True])
+def test_stdio_startup_and_log_drain(tmp_path: Path, packaged: bool) -> None:
+    evidence = tmp_path / "install"
+    if packaged:
+        evidence.mkdir()
+        (evidence / "rg").touch(mode=0o755)
+        (tmp_path / "rg").symlink_to(evidence / "rg")
+    env = {"OPENCODE_PASSWORD": "private", "PATH": str(tmp_path)}
     process = fake_process(
         '{"url":"http://127.0.0.1:41234"}\n', "INFO downloading ripgrep\n" + "INFO later\n" * 200
     )
     with (
+        mock.patch.object(client, "_TRUSTED_BIN", tmp_path),
+        mock.patch.object(client, "_PINNED_OPENCODE_EVIDENCE", evidence),
         mock.patch.object(client.subprocess, "Popen", return_value=process) as popen,
         mock.patch.object(client, "_request_json", return_value={"version": "2.2.5", "pid": 42}),
     ):
         logs = client._ServerLog()
-        started, url, threads = client._start_server(
-            tmp_path, "/pinned/opencode", {"OPENCODE_PASSWORD": "private"}, logs
-        )
+        started, url, threads = client._start_server(tmp_path, "/pinned/opencode", env, logs)
         client._stop_server(started, threads)
     assert url == "http://127.0.0.1:41234/"
     assert popen.call_args.args[0] == [

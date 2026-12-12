@@ -13,7 +13,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -606,34 +605,21 @@ os.execv({str(original)!r}, [{str(original)!r}, *sys.argv[1:]])
         fail("the real grep invocation did not execute the audited pinned rg")
 
 
-def _verify_bundled_rg() -> None:
-    expected = hashlib.sha256(Path("/usr/local/bin/rg").read_bytes()).hexdigest()
-    hidden = []
+def _prove_missing_rg_stops_before_provider() -> None:
+    rg = Path("/usr/local/bin/rg")
+    hidden = rg.rename(rg.with_name("rg-preflight-hidden"))
     try:
-        for directory in dict.fromkeys(FIXED_PATH.split(":")):
-            rg = Path(directory) / "rg"
-            if rg.exists():
-                saved = rg.with_name("rg-preflight-hidden")
-                rg.rename(saved)
-                hidden.append((rg, saved))
-        if shutil.which("rg", path=FIXED_PATH) is not None:
-            fail("negative control still has an rg on the trusted PATH")
-        with _StubProvider(
-            probe_batch("review"), steps=[("grep", {"pattern": GREP_MARKER})]
-        ) as stub:
+        with _StubProvider(probe_batch("review")) as stub:
             code, stdout, stderr = _run_client(stub.base_url, "rg-absent")
-        if code or json.loads(stdout) != probe_batch("review"):
-            fail(f"offline bundled grep failed: {stderr}")
-        if len(stub.requests) < 2 or GREP_MARKER not in tool_result_text(stub.requests[1]):
-            fail("bundled grep returned no in-root match")
-        state = SMOKE_DIR / "client-rg-absent" / "out" / ".tmp"
-        copies = [p for p in state.rglob("rg") if p.is_file()]
-        if len(copies) != 1 or hashlib.sha256(copies[0].read_bytes()).hexdigest() != expected:
-            fail(f"expected one private copy of pinned rg, found {copies}")
-        print(f"Offline bundled grep passed with {copies[0]} sha256={expected}", flush=True)
+        if (
+            code == 0
+            or stdout.strip()
+            or stub.requests
+            or "expected executable /usr/local/bin/rg on the OpenCode server PATH" not in stderr
+        ):
+            fail(f"missing rg did not stop the client before provider contact: {stderr}")
     finally:
-        for rg, saved in reversed(hidden):
-            saved.rename(rg)
+        hidden.rename(rg)
 
 
 def main() -> int:
@@ -643,7 +629,7 @@ def main() -> int:
         _prove_operational_tool_failure_is_rejected()
         print("opencode tool-fault preflight smoke passed")
         return 0
-    _verify_bundled_rg()
+    _prove_missing_rg_stops_before_provider()
     _prove_batch("review")
     _prove_batch("critique")
     for effort in sorted(shipped_client().EFFORT_LEVELS):

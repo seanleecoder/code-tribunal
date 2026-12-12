@@ -9,6 +9,10 @@ versioning.
 
 ### Changed
 
+- Upgrade OpenCode to 2.5.1. OpenCode and Codex now share the ripgrep
+  executable shipped with Codex, removing a separate download and version pin.
+  The packaged OpenCode client stops before provider contact if the image’s
+  ripgrep link is missing or unusable.
 - Upgrade Codex to 0.177.3 and explicitly disable approval prompts for
   read-only reviews and critiques.
 - Upgrade Cursor Agent to 2026.11.22-e9042b2.
