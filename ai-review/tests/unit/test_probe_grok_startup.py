@@ -57,9 +57,9 @@ def test_title_generation_cannot_stand_in_for_either_stage() -> None:
 def test_scripted_completion_requires_the_answer_and_terminal_success() -> None:
     answer = {"type": "text", "text": probe.ANSWERS["critique"]}
     assistant = json.dumps({"type": "assistant", "message": {"content": [answer]}})
-    result = json.dumps({"type": "result", "is_error": False})
+    result = json.dumps({"type": "result", "subtype": "success", "is_error": False})
     stream = f"{assistant}\n{result}"
-    probe.check_success(stream, "critique", "sentinel")
+    probe.check_success(stream, "critique", Path("unused"), "sentinel")
     for invalid in (
         assistant,
         result,
@@ -70,4 +70,30 @@ def test_scripted_completion_requires_the_answer_and_terminal_success() -> None:
         '{"type":"tool_call"}\n' + stream,
     ):
         with pytest.raises(ValueError):
-            probe.check_success(invalid, "critique", "sentinel")
+            probe.check_success(invalid, "critique", Path("unused"), "sentinel")
+
+
+def test_fixture_telemetry_must_match_the_actual_read() -> None:
+    path = "/root/fixture.txt"
+    read = {"args": {"path": path}}
+    call = {
+        "type": "tool_call",
+        "call_id": "call_fixture",
+        "tool_call": {"readToolCall": read},
+    }
+    start = json.dumps({**call, "subtype": "started"})
+    read["result"] = {"success": {"path": path, "content": "marker\n"}}
+    end = json.dumps({**call, "subtype": "completed"})
+    answer = {"type": "text", "text": probe.ANSWERS["review"]}
+    assistant = json.dumps({"type": "assistant", "message": {"content": [answer]}})
+    result = json.dumps({"type": "result", "subtype": "success", "is_error": False})
+    stream = f"{start}\n{end}\n{assistant}\n{result}"
+    probe.check_success(stream, "review", Path(path), "marker")
+    for invalid in (
+        stream.replace(start, ""),
+        stream.replace("call_fixture", "other", 1),
+        stream.replace(path, "/other/path"),
+        stream.replace("marker", ""),
+    ):
+        with pytest.raises(ValueError):
+            probe.check_success(invalid, "review", Path(path), "marker")

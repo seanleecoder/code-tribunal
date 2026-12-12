@@ -164,6 +164,7 @@ message of every stage request, with exactly `Read` and `Grep` for review
 and no tools for critique. Reject title requests and short controls with HTTP
 401. The CLI must fail the short controls. For full prompts, the stub sends
 a `Read` call during review and requires the random fixture content back with
-the same call ID. Both stages must return the scripted batch and exit cleanly.
+the same call ID. The CLI stream must independently show the matching start,
+completion, path and fixture bytes. Both stages must return the scripted batch and exit cleanly.
 These checks leave real authentication, containment, production admission and
 live provider behavior unverified.

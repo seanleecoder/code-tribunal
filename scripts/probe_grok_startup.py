@@ -105,11 +105,16 @@ def response_stream(answer: str, read_args: dict | None = None) -> bytes:
     return ("".join(chunks) + "data: [DONE]\n\n").encode()
 
 
-def check_success(stdout: str, stage: str, sentinel: str) -> None:
+def check_success(stdout: str, stage: str, fixture: Path, sentinel: str) -> None:
     events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
     print("stream events", [(e["type"], e.get("subtype")) for e in events])
     results = [e for e in events if e["type"] == "result"]
-    if len(results) != 1 or results[0] is not events[-1] or results[0].get("is_error") is not False:
+    if (
+        len(results) != 1
+        or results[0] is not events[-1]
+        or results[0].get("subtype") != "success"
+        or results[0].get("is_error") is not False
+    ):
         raise ValueError("missing unambiguous terminal success")
     answers = [e["message"]["content"] for e in events if e["type"] == "assistant"]
     if not answers or [part["text"] for part in answers[-1] if part["type"] == "text"] != [
@@ -120,7 +125,16 @@ def check_success(stdout: str, stage: str, sentinel: str) -> None:
     if stage == "critique" and calls:
         raise ValueError("unexpected critique tool call")
     if stage == "review":
-        print("fixture present in tool events", sentinel in json.dumps(calls))
+        if [event.get("subtype") for event in calls] != ["started", "completed"]:
+            raise ValueError("expected one started and completed fixture call")
+        for event in calls:
+            read = event["tool_call"]["readToolCall"]
+            if event["call_id"] != "call_fixture" or read["args"]["path"] != str(fixture):
+                raise ValueError("fixture call ID or path mismatch")
+        success = calls[-1]["tool_call"]["readToolCall"]["result"]["success"]
+        if success["path"] != str(fixture) or success["content"] != sentinel + "\n":
+            raise ValueError("fixture result mismatch")
+        print("Verified fixture path, call ID and content in the CLI stream")
 
 
 def probe(version: str, stage: str, text: str, work: Path) -> None:
@@ -144,14 +158,7 @@ def probe(version: str, stage: str, text: str, work: Path) -> None:
                 return
             read_args = None
             if stage == "review" and not read_sent:
-                schema = next(
-                    tool["function"]["parameters"]
-                    for tool in body["tools"]
-                    if tool["function"]["name"] == "Read"
-                )
-                print("Read properties", sorted(schema["properties"]))
-                (key,) = {"path", "file_path"} & schema["properties"].keys()
-                read_args = {key: str(fixture)}
+                read_args = {"path": str(fixture)}
                 read_sent = True
             elif stage == "review":
                 for message in body["messages"]:
@@ -250,12 +257,11 @@ def probe(version: str, stage: str, text: str, work: Path) -> None:
         raise ValueError("no loopback request observed")
     check_requests(requests, stage, text)
     if text == PROMPT:
-        print("stream tail", repr(result.stdout[-1500:].replace(DUMMY, "[dummy]")))
         if result.returncode != 0:
             raise ValueError("scripted response failed")
         if stage == "review" and not read_returned:
             raise ValueError("no content-bearing result for the fixture call")
-        check_success(result.stdout, stage, sentinel)
+        check_success(result.stdout, stage, fixture, sentinel)
     elif result.returncode <= 0:
         raise ValueError("expected a nonzero CLI exit after the intentional 401")
 

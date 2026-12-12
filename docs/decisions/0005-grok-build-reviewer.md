@@ -51,6 +51,10 @@ template pins and Candidate Canary as the release process.
 - Exercise both stages and thread continuity on GitHub and GitLab. Include the
   GitLab hostile campaign because the CI template changes.
 
-The [offline startup probe](../development/testing.md#grok-build-candidate)
-covers only the initial inference request. Keep the current release and its
-matching operator settings available for rollback.
+The [offline probe](../development/testing.md#grok-build-candidate) tests
+scripted replies with a synthetic credential. In the
+[2.0.15 run](https://github.com/seanleecoder/code-tribunal/actions/runs/49021861519)
+each invocation also requested a session title from the provider. Before
+adoption, disable this call or explicitly account for the additional prompt
+disclosure and potential cost in the decision and operator guidance. Keep
+the current release and its matching settings available for rollback.
