@@ -1,12 +1,13 @@
 """Observe the unified Grok CLI's inference requests in a networkless container.
 
-Use probe_grok_startup.sh. The loopback server deliberately refuses authentication.
-This tests startup and the tool declarations sent to a model, not tool execution.
+Use probe_grok_startup.sh. The loopback server refuses short controls and
+scripts a fixture read and a final answer for the full-sized cases.
 """
 
 from __future__ import annotations
 
 import json
+import secrets
 import subprocess
 import sys
 import threading
@@ -16,6 +17,7 @@ from tempfile import TemporaryDirectory
 
 MODEL = "grok-4.7"
 DUMMY = "xai-" + "0" * 64
+ANSWERS = {"review": '{"findings":[]}', "critique": '{"critiques":[]}'}
 PROMPT = "begin-probe\n" + "x" * 499_978 + "\nend-probe"
 
 
@@ -58,29 +60,118 @@ def check_requests(requests: list, stage: str, prompt: str) -> None:
         body = json.loads(data)
         for message in body["messages"]:
             content = message["content"]
-            print(message["role"], len(content), "chars", "full prompt", prompt in content)
+            print(
+                message["role"],
+                len(content or ""),
+                "chars",
+                "full prompt",
+                prompt in (content or ""),
+            )
         kinds.append(check_request(body, stage, prompt))
     if "stage" not in kinds or kinds.count("title") > 1:
         raise ValueError(f"unexpected inference requests {kinds}")
     print(f"{stage} request types {kinds}")
 
 
+def response_stream(answer: str, read_args: dict | None = None) -> bytes:
+    """One Chat Completions turn, either a Read call or a final batch."""
+    delta = {"content": answer}
+    finish = "stop"
+    if read_args:
+        finish = "tool_calls"
+        delta = {
+            "tool_calls": [
+                {
+                    "index": 0,
+                    "id": "call_fixture",
+                    "type": "function",
+                    "function": {
+                        "name": "Read",
+                        "arguments": json.dumps(read_args),
+                    },
+                }
+            ]
+        }
+    chunks = []
+    for part, reason in (({"role": "assistant"}, None), (delta, None), ({}, finish)):
+        chunk = {
+            "id": f"chatcmpl-{finish}",
+            "object": "chat.completion.chunk",
+            "model": MODEL,
+            "created": 1,
+            "choices": [{"index": 0, "delta": part, "finish_reason": reason}],
+        }
+        chunks.append("data: " + json.dumps(chunk) + "\n\n")
+    return ("".join(chunks) + "data: [DONE]\n\n").encode()
+
+
+def check_success(stdout: str, stage: str, sentinel: str) -> None:
+    events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+    print("stream events", [(e["type"], e.get("subtype")) for e in events])
+    results = [e for e in events if e["type"] == "result"]
+    if len(results) != 1 or results[0] is not events[-1] or results[0].get("is_error") is not False:
+        raise ValueError("missing unambiguous terminal success")
+    answers = [e["message"]["content"] for e in events if e["type"] == "assistant"]
+    if not answers or [part["text"] for part in answers[-1] if part["type"] == "text"] != [
+        ANSWERS[stage]
+    ]:
+        raise ValueError("unexpected final assistant message")
+    calls = [e for e in events if e["type"] == "tool_call"]
+    if stage == "critique" and calls:
+        raise ValueError("unexpected critique tool call")
+    if stage == "review":
+        print("fixture present in tool events", sentinel in json.dumps(calls))
+
+
 def probe(version: str, stage: str, text: str, work: Path) -> None:
     requests = []
+    sentinel = secrets.token_hex(24)
+    fixture = work / "root" / "fixture.txt"
+    read_sent = False
+    read_returned = False
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def do_POST(self):
+            nonlocal read_sent, read_returned
             data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
             requests.append((self.path, self.headers.get("Authorization"), data))
-            self.send_error(401, "deliberate probe refusal")
+            body = json.loads(data)
+            if text != PROMPT or check_request(body, stage, text) == "title":
+                self.send_error(401, "deliberate probe refusal")
+                return
+            read_args = None
+            if stage == "review" and not read_sent:
+                schema = next(
+                    tool["function"]["parameters"]
+                    for tool in body["tools"]
+                    if tool["function"]["name"] == "Read"
+                )
+                print("Read properties", sorted(schema["properties"]))
+                (key,) = {"path", "file_path"} & schema["properties"].keys()
+                read_args = {key: str(fixture)}
+                read_sent = True
+            elif stage == "review":
+                for message in body["messages"]:
+                    if (
+                        message.get("role") == "tool"
+                        and message.get("tool_call_id") == "call_fixture"
+                    ):
+                        read_returned = sentinel in json.dumps(message.get("content"))
+                        print("fixture read returned", read_returned)
+            payload = response_stream(ANSWERS[stage], read_args)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
 
     root = work / "root"
     root.mkdir()
     if stage == "review":
-        (root / "fixture.txt").write_text("only in the review snapshot\n")
+        fixture.write_text(sentinel + "\n")
     prompt = work / "prompt"
     prompt.write_text(text)
     home = work / "home"
@@ -158,7 +249,14 @@ def probe(version: str, stage: str, text: str, work: Path) -> None:
         print("output tail", repr(result.stdout[-700:].replace(DUMMY, "[dummy]")))
         raise ValueError("no loopback request observed")
     check_requests(requests, stage, text)
-    if result.returncode <= 0:
+    if text == PROMPT:
+        print("stream tail", repr(result.stdout[-1500:].replace(DUMMY, "[dummy]")))
+        if result.returncode != 0:
+            raise ValueError("scripted response failed")
+        if stage == "review" and not read_returned:
+            raise ValueError("no content-bearing result for the fixture call")
+        check_success(result.stdout, stage, sentinel)
+    elif result.returncode <= 0:
         raise ValueError("expected a nonzero CLI exit after the intentional 401")
 
 

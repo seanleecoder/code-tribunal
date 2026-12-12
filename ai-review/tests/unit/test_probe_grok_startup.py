@@ -52,3 +52,22 @@ def test_title_generation_cannot_stand_in_for_either_stage() -> None:
     probe.check_requests([title, request()], "critique", probe.PROMPT)
     with pytest.raises(ValueError, match="full prompt"):
         probe.check_requests([title, request("prefix")], "critique", probe.PROMPT)
+
+
+def test_scripted_completion_requires_the_answer_and_terminal_success() -> None:
+    answer = {"type": "text", "text": probe.ANSWERS["critique"]}
+    assistant = json.dumps({"type": "assistant", "message": {"content": [answer]}})
+    result = json.dumps({"type": "result", "is_error": False})
+    stream = f"{assistant}\n{result}"
+    probe.check_success(stream, "critique", "sentinel")
+    for invalid in (
+        assistant,
+        result,
+        f"{stream}\n{result}",
+        f"{result}\n{assistant}",
+        stream.replace("critiques", "findings"),
+        stream.replace("false", "true"),
+        '{"type":"tool_call"}\n' + stream,
+    ):
+        with pytest.raises(ValueError):
+            probe.check_success(invalid, "critique", "sentinel")

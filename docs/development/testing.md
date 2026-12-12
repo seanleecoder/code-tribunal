@@ -161,7 +161,9 @@ prompt with `--verbatim`. Check the synthetic bearer key and model on every
 request. The [CLI also requests a session title](https://github.com/seanleecoder/code-tribunal/actions/runs/49020747666).
 Report that call separately and require the complete prompt in the user
 message of every stage request, with exactly `Read` and `Grep` for review
-and no tools for critique. The stub deliberately returns HTTP 401.
-The CLI must fail. A pass establishes that the expected request reached the
-stub. It leaves successful authentication, tool execution and containment,
-answer parsing and live provider behavior unverified.
+and no tools for critique. Reject title requests and short controls with HTTP
+401. The CLI must fail the short controls. For full prompts, the stub sends
+a `Read` call during review and requires the random fixture content back with
+the same call ID. Both stages must return the scripted batch and exit cleanly.
+These checks leave real authentication, containment, production admission and
+live provider behavior unverified.
