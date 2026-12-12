@@ -7,6 +7,8 @@ versioning.
 
 ## [Unreleased]
 
+## [3.1.2] - 2026-12-12
+
 ### Changed
 
 - Upgrade OpenCode to 2.5.1. OpenCode and Codex now share the ripgrep
@@ -16,6 +18,9 @@ versioning.
 - Upgrade Codex to 0.177.3 and explicitly disable approval prompts for
   read-only reviews and critiques.
 - Upgrade Cursor Agent to 2026.11.22-e9042b2.
+- Upgrade Claude Code to 2.1.346. Refresh the Python base to
+  3.15.3-slim-trixie, the Node builder to 26.15.0, pip to 26.3.1 and idna to
+  3.22. Contributor Ruff is 0.17.7 and types-PyYAML is 6.0.12.20261206.
 - State errors now tell a v1 ledger apart from a malformed or unsupported state
   marker. Only a v1 ledger points at the v1 conversion.
 
@@ -33,6 +38,31 @@ versioning.
   records only at newlines. A literal U+0085, U+2028 or U+2029 in model or tool
   text no longer breaks a record and rejects a usable review with
   `SchemaValidationError`, matching the Codex codec.
+
+### Upgrade
+
+Take the base image, reviewer image and canonical template together: GitHub
+callers re-pin the reusable workflow to the release commit, and GitLab
+deployments copy `ai-review/ci/review.gitlab-ci.yml` from `v3.1.2` unchanged.
+OpenCode now requires the ripgrep executable shipped with Codex. A deployment
+still on 2.x follows the 3.0 upgrade in the 3.1.1 documentation before using
+these images. A v1 ledger on a 3.x change request converts with the `v3.1.1`
+converter; this release no longer ships that converter.
+
+### Known limitations
+
+Cursor's repository reads remain `unverified`. The Cursor runtime probe of this
+reviewer image,
+[run 48988883449](https://github.com/seanleecoder/code-tribunal/actions/runs/48988883449),
+finished inconclusive: the filesystem stayed clean, the collector did not
+witness the refusals, and `--sandbox enabled` could not start. Cursor stays
+outside the default roster, and the shipped seat keeps `--sandbox disabled`.
+Cursor Agent stays at 2026.11.22-e9042b2. The 2026.12.10 package names the
+macOS-only SEA binaries from two bundles, so the image pruning guard rejects
+it. GitLab source snapshots are live-tested only on detached merge request
+pipelines. This release's canary is panel and lifecycle. The other
+[carried live-coverage gaps](docs/evidence/RUNBOOK.md#carried-coverage-gaps)
+remain, including fork-based platform checks.
 
 ## [3.1.1] - 2026-11-27
 
