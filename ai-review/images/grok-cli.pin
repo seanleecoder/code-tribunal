@@ -1,3 +1,3 @@
-version=2.0.13
-url=https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/agent-host-2.0.13-linux-x86_64
-sha256=1f7bb5405f8f23ccaa306f0333b5f2320edbd36177f6954befb5236f6d59879d
+version=2.0.15
+url=https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/agent-host-2.0.15-linux-x86_64
+sha256=20ffe0ce67642d8e24092ec0e63d7ae0c3108c8aaf804f929066a63f583cf7cf

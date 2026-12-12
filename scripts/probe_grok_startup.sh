@@ -15,10 +15,12 @@ chmod 0555 "$work/grok"
 
 status=0
 for stage in review critique; do
-  docker run --rm --platform linux/amd64 --network none --read-only --tmpfs /tmp \
-    --workdir /tmp --env HOME=/tmp \
-    --mount "type=bind,src=$work/grok,dst=/usr/local/bin/grok,readonly" \
-    --mount "type=bind,src=$root/scripts/probe_grok_startup.py,dst=/probe.py,readonly" \
-    "$image" python3 -I /probe.py "$version" "$stage" || status=1
+  for profile in native configured; do
+    docker run --rm --platform linux/amd64 --network none --read-only --tmpfs /tmp \
+      --workdir /tmp --env HOME=/tmp \
+      --mount "type=bind,src=$work/grok,dst=/usr/local/bin/grok,readonly" \
+      --mount "type=bind,src=$root/scripts/probe_grok_startup.py,dst=/probe.py,readonly" \
+      "$image" python3 -I /probe.py "$version" "$stage" "$profile" || status=1
+  done
 done
 exit "$status"
