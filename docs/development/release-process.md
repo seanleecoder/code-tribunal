@@ -233,7 +233,10 @@ git verify-tag v2.1.0     # expects: Good "git" signature for <signer>
 
 Verification resolves signers from [`.github/allowed_signers`](../../.github/allowed_signers).
 Add an entry when a new releaser joins, and remove one when they leave — an
-unlisted key verifies as `No principal matched`, not as a bad signature.
+unlisted key verifies as `No principal matched`, not as a bad signature. The
+same releaser may list more than one principal for the same keys. The tagger
+email must be one of those principals. The GitHub noreply address is listed so
+a tag can be pushed when the other mailbox is private.
 
 Publication uses only the signer registry on protected `origin/main`, copied to a
 temporary trust file. A key removed from `main` no longer authorizes publication,
