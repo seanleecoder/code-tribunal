@@ -149,11 +149,12 @@ For [ADR-0005](../decisions/0005-grok-build-reviewer.md), run
 `scripts/probe_grok_startup.sh <reviewer-image>` on a Linux/amd64 Docker host.
 The wrapper downloads the [candidate](../../ai-review/images/grok-cli.pin),
 checks its SHA-256 and mounts it read-only into a separate disposable container
-for each stage and credential configuration. Compare the default API-key route
-with a [per-model binding](https://docs.grok.com/build/settings/reference)
-that reads the same synthetic key from the environment. If the CLI never
-reaches the stub, inspect its advertised ACP authentication methods without
-starting a session. The image retains its existing reviewers.
+for each stage. The [first API-key comparison](https://github.com/seanleecoder/code-tribunal/actions/runs/49019780086)
+found that the default route stopped before sending a request. Use a
+[per-model binding](https://docs.grok.com/build/settings/reference) for the
+synthetic key and let Grok unpack its private Node runtime in the disposable
+container layer, outside the noexec temporary directory. The image retains
+its existing reviewers.
 
 Only loopback is available. The stub checks the synthetic bearer key, model,
 500,000-byte prompt and tool declarations, then deliberately returns HTTP 401.
