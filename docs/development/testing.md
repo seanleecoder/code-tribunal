@@ -156,8 +156,12 @@ synthetic key and let Grok unpack its private Node runtime in the disposable
 container layer, outside the noexec temporary directory. The image retains
 its existing reviewers.
 
-Only loopback is available. The stub checks the synthetic bearer key, model,
-500,000-byte prompt and tool declarations, then deliberately returns HTTP 401.
+Only loopback is available. Run both a short control and a 500,000-byte
+prompt with `--verbatim`. Check the synthetic bearer key and model on every
+request. The [CLI also requests a session title](https://github.com/seanleecoder/code-tribunal/actions/runs/49020747666).
+Report that call separately and require the complete prompt in the user
+message of every stage request, with exactly `Read` and `Grep` for review
+and no tools for critique. The stub deliberately returns HTTP 401.
 The CLI must fail. A pass establishes that the expected request reached the
 stub. It leaves successful authentication, tool execution and containment,
 answer parsing and live provider behavior unverified.

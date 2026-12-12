@@ -1,4 +1,4 @@
-"""Observe the unified Grok CLI's first inference request in a networkless container.
+"""Observe the unified Grok CLI's inference requests in a networkless container.
 
 Use probe_grok_startup.sh. The loopback server deliberately refuses authentication.
 This tests startup and the tool declarations sent to a model, not tool execution.
@@ -19,26 +19,53 @@ DUMMY = "xai-" + "0" * 64
 PROMPT = "begin-probe\n" + "x" * 499_978 + "\nend-probe"
 
 
-def check_request(body: dict, stage: str) -> None:
+def check_request(body: dict, stage: str, prompt: str) -> str:
+    """Distinguish the CLI's title call from its actual review or critique."""
     if body.get("model") != MODEL:
         raise ValueError("unexpected model")
-    messages = body.get("messages", body.get("input"))
+    messages = body["messages"]
     names = set()
     for tool in body.get("tools", []):
         if tool.get("type") != "function":
             raise ValueError("unexpected hosted tool")
-        names.add(tool.get("function", tool)["name"])
+        names.add(tool["function"]["name"])
     print(f"{stage} offered tools {sorted(names)}")
-    if json.dumps(PROMPT)[1:-1] not in json.dumps(messages):
+    if names == {"session_title"} and any(
+        message.get("role") == "system"
+        and message["content"].startswith("You are tasked with generating the session title.")
+        for message in messages
+    ):
+        return "title"
+    if not any(
+        message.get("role") == "user" and prompt in message["content"] for message in messages
+    ):
         raise ValueError("full prompt missing")
     if stage == "review":
-        if "read_file" not in names or names - {"read_file", "grep"}:
-            raise ValueError("review requires read_file and permits only read_file and grep")
+        # Grok translates its internal tool IDs to the provider's function names.
+        if names != {"Read", "Grep"}:
+            raise ValueError("expected exactly Read and Grep in review")
     elif names:
         raise ValueError("critique must offer no tools")
+    return "stage"
 
 
-def probe(version: str, stage: str, work: Path) -> None:
+def check_requests(requests: list, stage: str, prompt: str) -> None:
+    kinds = []
+    for path, auth, data in requests:
+        print(f"{stage} POST {path} ({len(data)} bytes)")
+        if path != "/v1/chat/completions" or auth != f"Bearer {DUMMY}":
+            raise ValueError("unexpected API path or authentication")
+        body = json.loads(data)
+        for message in body["messages"]:
+            content = message["content"]
+            print(message["role"], len(content), "chars", "full prompt", prompt in content)
+        kinds.append(check_request(body, stage, prompt))
+    if "stage" not in kinds or kinds.count("title") > 1:
+        raise ValueError(f"unexpected inference requests {kinds}")
+    print(f"{stage} request types {kinds}")
+
+
+def probe(version: str, stage: str, text: str, work: Path) -> None:
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -55,7 +82,7 @@ def probe(version: str, stage: str, work: Path) -> None:
     if stage == "review":
         (root / "fixture.txt").write_text("only in the review snapshot\n")
     prompt = work / "prompt"
-    prompt.write_text(PROMPT)
+    prompt.write_text(text)
     home = work / "home"
     home.mkdir()
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
@@ -81,7 +108,7 @@ def probe(version: str, stage: str, work: Path) -> None:
         actual = subprocess.check_output(
             ["grok", "--version"], env=env, cwd=root, text=True, timeout=15
         )
-        print(stage, actual.strip(), flush=True)
+        print(stage, len(text), "bytes", actual.strip(), flush=True)
         if actual.split()[:2] != ["grok", version] or "[unified]" not in actual:
             raise ValueError("wrong Grok version or channel")
         # A nonempty allowlist avoids empty-list defaults. A deny wins on overlap.
@@ -90,6 +117,7 @@ def probe(version: str, stage: str, work: Path) -> None:
             denied += ",read_file,grep"
         command = [
             "grok",
+            "--verbatim",
             "--prompt-file",
             str(prompt),
             "--model",
@@ -129,25 +157,12 @@ def probe(version: str, stage: str, work: Path) -> None:
     if not requests:
         print("output tail", repr(result.stdout[-700:].replace(DUMMY, "[dummy]")))
         raise ValueError("no loopback request observed")
-    failures = []
-    for path, auth, data in requests:
-        print(f"{stage} POST {path} ({len(data)} bytes)")
-        if path not in {"/v1/chat/completions", "/v1/responses"} or auth != f"Bearer {DUMMY}":
-            raise ValueError("unexpected API path or authentication")
-        body = json.loads(data)
-        for message in body.get("messages", []):
-            content = json.dumps(message.get("content", ""))
-            print(message.get("role"), len(content), repr(content[:120]), repr(content[-60:]))
-        try:
-            check_request(body, stage)
-        except ValueError as exc:
-            failures.append(str(exc))
-    if failures:
-        raise ValueError(f"{stage} requests failed checks {failures}")
+    check_requests(requests, stage, text)
     if result.returncode <= 0:
         raise ValueError("expected a nonzero CLI exit after the intentional 401")
 
 
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:
-        probe(sys.argv[1], sys.argv[2], Path(directory))
+        text = PROMPT if sys.argv[3] == "full" else "short control prompt"
+        probe(sys.argv[1], sys.argv[2], text, Path(directory))
