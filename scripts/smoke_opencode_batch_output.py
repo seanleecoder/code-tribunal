@@ -606,7 +606,8 @@ os.execv({str(original)!r}, [{str(original)!r}, *sys.argv[1:]])
         fail("the real grep invocation did not execute the audited pinned rg")
 
 
-def _prove_rg_absent_is_a_client_failure() -> None:
+def _verify_bundled_rg() -> None:
+    expected = hashlib.sha256(Path("/usr/local/bin/rg").read_bytes()).hexdigest()
     hidden = []
     try:
         for directory in dict.fromkeys(FIXED_PATH.split(":")):
@@ -621,13 +622,15 @@ def _prove_rg_absent_is_a_client_failure() -> None:
             probe_batch("review"), steps=[("grep", {"pattern": GREP_MARKER})]
         ) as stub:
             code, stdout, stderr = _run_client(stub.base_url, "rg-absent")
-        if (
-            not stub.requests
-            or code == 0
-            or stdout.strip()
-            or ("downloaded ripgrep at review time" not in stderr)
-        ):
-            fail(f"rg-absent did not fail with the client's download guard: {stderr}")
+        if code or json.loads(stdout) != probe_batch("review"):
+            fail(f"offline bundled grep failed: {stderr}")
+        if len(stub.requests) < 2 or GREP_MARKER not in tool_result_text(stub.requests[1]):
+            fail("bundled grep returned no in-root match")
+        state = SMOKE_DIR / "client-rg-absent" / "out" / ".tmp"
+        copies = [p for p in state.rglob("rg") if p.is_file()]
+        if len(copies) != 1 or hashlib.sha256(copies[0].read_bytes()).hexdigest() != expected:
+            fail(f"expected one private copy of pinned rg, found {copies}")
+        print(f"Offline bundled grep passed with {copies[0]} sha256={expected}", flush=True)
     finally:
         for rg, saved in reversed(hidden):
             saved.rename(rg)
@@ -640,6 +643,7 @@ def main() -> int:
         _prove_operational_tool_failure_is_rejected()
         print("opencode tool-fault preflight smoke passed")
         return 0
+    _verify_bundled_rg()
     _prove_batch("review")
     _prove_batch("critique")
     for effort in sorted(shipped_client().EFFORT_LEVELS):
@@ -649,7 +653,6 @@ def main() -> int:
     _prove_external_and_mutation_denial()
     _prove_benign_tool_outcomes()
     _prove_rg_execution_and_credential_scrubbing()
-    _prove_rg_absent_is_a_client_failure()
     print("opencode batch-output preflight smoke passed")
     return 0
 

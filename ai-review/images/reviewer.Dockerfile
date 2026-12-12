@@ -135,22 +135,17 @@ RUN set -eu; \
     chmod 0755 /usr/local/bin/codex; \
     if command -v node >/dev/null; then echo "reviewer image must not ship node" >&2; exit 1; fi
 
-# OpenCode's grep/glob tools shell out to ripgrep, resolving which("rg") first and
-# otherwise downloading a checksum-verified copy from GitHub at review time. Prove the
-# pinned binary is the one that will be found, on the PATH the adapter forwards —
-# not merely present somewhere in the image. The binary digest is re-checked here
-# rather than only in the builder stage, because what matters is the identity of
-# the file that ended up on PATH after the COPY, not what was downloaded.
-#
-# The locked OpenCode must still embed the pinned ripgrep release name and archive
-# checksum: a drift signal for ripgrep.pin, see SUPPLY_CHAIN.md step 6.
+# OpenCode checks PATH before extracting its bundled rg. Check the installed
+# file on the adapter's fixed PATH after COPY. The locked CLI constructs the
+# release filename at runtime but embeds the archive and binary SHA-256s.
+# Check both for drift (SUPPLY_CHAIN.md step 6).
 RUN --mount=type=bind,source=ai-review/images/ripgrep.pin,target=/tmp/ripgrep.pin set -eu; \
     resolved="$(env -i PATH=/usr/local/bin:/usr/bin:/bin sh -c 'command -v rg')"; \
     test "$resolved" = "/usr/local/bin/rg"; \
     . /tmp/ripgrep.pin; \
     echo "$binary_sha256  /usr/local/bin/rg" | sha256sum -c -; \
     rg --version | grep -F -- "ripgrep $version"; \
-    for embedded in "ripgrep-$version-" "$sha256"; do \
+    for embedded in "$sha256" "$binary_sha256"; do \
       grep -aqF -- "$embedded" /usr/local/bin/opencode \
         || { echo "cannot confirm ripgrep $embedded in locked OpenCode; investigate (SUPPLY_CHAIN.md step 6)" >&2; exit 1; }; \
     done

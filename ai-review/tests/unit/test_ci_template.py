@@ -712,9 +712,7 @@ class GitLabCiTemplateTests(unittest.TestCase):
         self.assertIn("""printf '%s\\n' "$serve_help" | grep -F -- '--stdio'""", text)
         self.assertIn("""printf '%s\\n' "$serve_help" | grep -F -- '--hostname'""", text)
         self.assertIn("""printf '%s\\n' "$serve_help" | grep -F -- '--port'""", text)
-        # OpenCode resolves which("rg") first and otherwise downloads an
-        # runtime ripgrep at review time. The build must prove the pinned
-        # binary is what resolves on the adapter's forwarded PATH.
+        # OpenCode checks PATH before extracting its bundled rg.
         self.assertIn("rg --version", text)
         self.assertIn("COPY --from=ripgrep-bin /opt/ripgrep/rg /usr/local/bin/rg", text)
         self.assertIn('test "$resolved" = "/usr/local/bin/rg"', text)
@@ -722,7 +720,7 @@ class GitLabCiTemplateTests(unittest.TestCase):
         self.assertIn('rg --version | grep -F -- "ripgrep $version"', text)
         self.assertIn("sha256sum -c -", text)
         # The ripgrep drift check (SUPPLY_CHAIN.md step 6).
-        self.assertIn('for embedded in "ripgrep-$version-" "$sha256"; do', text)
+        self.assertIn('for embedded in "$sha256" "$binary_sha256"; do', text)
         self.assertIn("in locked OpenCode; investigate", text)
         self.assertNotIn("opencode --pure run --help 2>&1 | grep -F -- '--title'", text)
 
