@@ -526,6 +526,7 @@ for event in [
         self.assertIn("--ignore-user-config", cli_args)
         self.assertIn("--ignore-rules", cli_args)
         self.assertIn("--sandbox read-only", cli_args)
+        self.assertIn('--config approval_policy="never"', cli_args)
         self.assertNotIn("--ask-for-approval", cli_args)
         self.assertIn('model_provider="openrouter"', cli_args)
         self.assertIn('model_providers.openrouter.name="OpenRouter"', cli_args)
@@ -889,6 +890,7 @@ for event in [
         self.assertIn("--cd ", cli_args)
         self.assertIn("--skip-git-repo-check", cli_args)
         self.assertIn("--sandbox read-only", cli_args)
+        self.assertIn('--config approval_policy="never"', cli_args)
         self.assertIn("schemas/raw_critique_batch.schema.json", cli_args)
         self.assertEqual(meta["workspace_entries"], set())
 

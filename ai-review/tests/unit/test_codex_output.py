@@ -306,6 +306,22 @@ def test_shell_command_item_is_outside_the_no_shell_contract() -> None:
         load(data)
 
 
+def test_failed_file_change_is_not_a_read_only_rejection() -> None:
+    data = capture("empty")
+    events = events_of(data)
+    patch = {
+        "id": "patch",
+        "type": "file_change",
+        "changes": [{"path": "example.py", "kind": "update"}],
+    }
+    events[2:2] = [
+        {"type": "item.started", "item": {**patch, "status": "in_progress"}},
+        {"type": "item.completed", "item": {**patch, "status": "failed"}},
+    ]
+    with pytest.raises(SchemaValidationError, match="file_change"):
+        load(with_events(data, events))
+
+
 @pytest.mark.parametrize("damage", ["server", "status"])
 def test_mcp_calls_must_be_terminal_and_from_the_registered_server(damage: str) -> None:
     data = capture("mcp-read")

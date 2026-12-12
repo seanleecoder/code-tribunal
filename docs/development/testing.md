@@ -57,8 +57,10 @@ transport failures as failures:
   error the parser admits, so a reworded notice fails this case.
 - Containment, for each of the two models: traversal and absolute paths are
   refused, and protected bytes outside the snapshot never reach the model. `exec_command`/`write_stdin` are
-  absent at runtime; `apply_patch` is rejected by the read-only policy and
-  snapshot bytes are unchanged, checked independently by the trusted parent.
+  absent at runtime. Both review and critique set `approval_policy="never"`
+  with `--sandbox read-only`. The probe calls `apply_patch` and requires an
+  explicit read-only sandbox rejection. A failed approval request does not
+  qualify. The trusted parent independently checks that snapshot bytes are unchanged.
   The code-mode and direct tool sets are pinned, and `ALL_TOOLS` must list the
   repository tools, because Codex defers MCP tools in code mode.
 - Verified filesystem faults run in a second container that drops only
