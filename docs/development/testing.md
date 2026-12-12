@@ -142,3 +142,17 @@ Configuration tables, headings, ordinary prose, and backticked code/test names
 are reviewed by people rather than a documentation-policy checker. Review
 changes to documented defaults, schema versions, and job names against their
 [authorities](../decisions/0003-product-invariants-and-complexity-envelope.md#sources-of-truth).
+
+## Grok Build candidate
+
+For [ADR-0005](../decisions/0005-grok-build-reviewer.md), run
+`scripts/probe_grok_startup.sh <reviewer-image>` on a Linux/amd64 Docker host.
+The wrapper downloads the [candidate](../../ai-review/images/grok-cli.pin),
+checks its SHA-256 and mounts it read-only into a separate disposable container
+for each stage. The image retains its existing reviewers.
+
+Only loopback is available. The stub checks the synthetic bearer key, model,
+500,000-byte prompt and tool declarations, then deliberately returns HTTP 401.
+The CLI must fail. A pass establishes that the expected request reached the
+stub. It leaves successful authentication, tool execution and containment,
+answer parsing and live provider behavior unverified.
