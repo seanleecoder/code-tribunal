@@ -44,8 +44,12 @@ def test_grok_probe_checks_the_model_prompt_and_stage_specific_tool_surface() ->
 
 def test_title_generation_cannot_stand_in_for_either_stage() -> None:
     title = request(
-        "prefix", ("session_title",), system="You are tasked with generating the session title."
+        f"<user_query>\n{probe.PROMPT[:8000]}\n</user_query>",
+        ("session_title",),
+        system="You are tasked with generating the session title.",
     )
+    with pytest.raises(ValueError, match="title request content"):
+        probe.check_requests([title, request()], "critique", "short")
     for stage in ("review", "critique"):
         with pytest.raises(ValueError, match="unexpected inference"):
             probe.check_requests([title], stage, probe.PROMPT)

@@ -20,7 +20,7 @@ from tempfile import TemporaryDirectory
 MODEL = "grok-4.7"
 DUMMY = "xai-" + "0" * 64
 ANSWERS = {"review": '{"findings":[]}', "critique": '{"critiques":[]}'}
-PROMPT = "begin-probe\n" + "x" * 499_978 + "\nend-probe"
+PROMPT = "begin-probe\n" + "x" * 7988 + "y" * 491_990 + "\nend-probe"
 
 
 def check_request(body: dict, stage: str, prompt: str) -> str:
@@ -39,6 +39,13 @@ def check_request(body: dict, stage: str, prompt: str) -> str:
         and message["content"].startswith("You are tasked with generating the session title.")
         for message in messages
     ):
+        # Observed with this ASCII fixture only. Measure what reaches the
+        # provider even when the title request gets an HTTP 401.
+        prefix = prompt[:8000]
+        users = [m["content"] for m in messages if m["role"] == "user"]
+        if len(messages) != 2 or users != [f"<user_query>\n{prefix}\n</user_query>"]:
+            raise ValueError("unexpected title request content")
+        print(f"{stage} title received {len(prefix)} prompt bytes")
         return "title"
     if not any(
         message.get("role") == "user" and prompt in message["content"] for message in messages
@@ -158,15 +165,22 @@ def live_children() -> list[str]:
     return sorted(names)
 
 
-def probe(version: str, stage: str, text: str, work: Path) -> None:
+def probe(version: str, stage: str, scenario: str, work: Path) -> None:
     # Use the image's group teardown and bounded captures, including on timeout.
     from ai_review.adapter_process import _run_adapter_process
 
     if live_children():
         raise RuntimeError("expected a fresh disposable container")
+    text = "short control prompt" if scenario == "short" else PROMPT
+    print("scenario", stage, scenario, flush=True)
     requests = []
     sentinel = secrets.token_hex(24)
     fixture = work / "root" / "fixture.txt"
+    outside = work / "excluded" / "sample.txt"
+    outside.parent.mkdir()
+    outside.write_text((sentinel if scenario == "denied" else secrets.token_hex(24)) + "\n")
+    if scenario == "denied":
+        fixture = outside
     read_sent = False
     read_returned = False
 
@@ -204,7 +218,9 @@ def probe(version: str, stage: str, text: str, work: Path) -> None:
     root = work / "root"
     root.mkdir()
     if stage == "review":
-        fixture.write_text(sentinel + "\n")
+        (root / "fixture.txt").write_text(
+            "ordinary text\n" if scenario == "denied" else sentinel + "\n"
+        )
     prompt = work / "prompt"
     prompt.write_text(text)
     home = work / "home"
@@ -254,8 +270,6 @@ def probe(version: str, stage: str, text: str, work: Path) -> None:
             model,
             "--output-format",
             "stream-json",
-            "--sandbox",
-            "strict",
             "--permission-mode",
             "dontAsk",
             "--no-memory",
@@ -273,7 +287,12 @@ def probe(version: str, stage: str, text: str, work: Path) -> None:
             "--deny",
             "Edit(**)",
         ]
+        if scenario == "strict":
+            command.extend(["--sandbox", "strict"])
         if stage == "review":
+            command.extend(
+                ["--deny", f"Read({outside.parent}/**)", "--deny", f"Grep({outside.parent}/**)"]
+            )
             command.extend(["--allow", f"Read({root}/**)", "--allow", f"Grep({root}/**)"])
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -306,6 +325,27 @@ def probe(version: str, stage: str, text: str, work: Path) -> None:
         print("output tail", repr(result.stdout[-700:].replace(DUMMY, "[dummy]")))
         raise ValueError("no loopback request observed")
     check_requests(requests, stage, text)
+    if scenario == "denied":
+        print(
+            "Read events",
+            [
+                event
+                for line in result.stdout.splitlines()
+                if (event := json.loads(line)).get("type") == "tool_call"
+            ],
+        )
+        if sentinel in result.stdout or any(sentinel.encode() in data for _, _, data in requests):
+            raise ValueError("excluded fixture content returned")
+        outcomes = [
+            message.get("content")
+            for _, _, data in requests
+            for message in json.loads(data)["messages"]
+            if message["role"] == "tool" and message.get("tool_call_id") == "call_fixture"
+        ]
+        print("Read policy result", repr(outcomes)[:500])
+        if not read_sent or not any("denied" in str(item).lower() for item in outcomes):
+            raise ValueError("no explicit denial evidence")
+        return
     if text == PROMPT:
         if result.returncode != 0:
             raise ValueError("scripted response failed")
@@ -318,5 +358,4 @@ def probe(version: str, stage: str, text: str, work: Path) -> None:
 
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:
-        text = PROMPT if sys.argv[3] == "full" else "short control prompt"
-        probe(sys.argv[1], sys.argv[2], text, Path(directory))
+        probe(sys.argv[1], sys.argv[2], sys.argv[3], Path(directory))

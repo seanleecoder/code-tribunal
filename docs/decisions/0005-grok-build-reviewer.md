@@ -51,10 +51,41 @@ template pins and Candidate Canary as the release process.
 - Exercise both stages and thread continuity on GitHub and GitLab. Include the
   GitLab hostile campaign because the CI template changes.
 
+## Qualification limits
+
 The [offline probe](../development/testing.md#grok-build-candidate) tests
-scripted replies with a synthetic credential. In the
-[2.0.15 run](https://github.com/seanleecoder/code-tribunal/actions/runs/49021861519)
-each invocation also requested a session title from the provider. Before
-adoption, disable this call or explicitly account for the additional prompt
-disclosure and potential cost in the decision and operator guidance. Keep
-the current release and its matching settings available for rollback.
+scripted replies with a synthetic credential. Keep the current release and
+its matching settings available for rollback.
+
+### Session titles
+
+In the [2.0.15 run](https://github.com/seanleecoder/code-tribunal/actions/runs/49021861519)
+each invocation sent an additional request to the configured provider to name
+the session. Rejecting that request at the stub still lets the main turn
+finish. By then the provider has received part of the prompt. A refusal
+cannot prevent that disclosure.
+
+The [settings](https://docs.grok.com/build/settings/reference) and
+[headless options](https://docs.grok.com/build/cli/headless-scripting) do
+not document a switch to suppress title generation. The
+[session rename command](https://docs.grok.com/build/features/sessions)
+changes an existing title. Before adoption, demonstrate suppression at the
+source or explicitly accept the additional request and document its content
+and possible cost in the opt-in instructions. A title never contributes a
+review or a vote.
+
+### Redistribution
+
+The [public source repository](https://github.com/xai-org/grok-build#license)
+identifies its first-party code as Apache-2.0 and lists separate third-party
+notices. The [license](https://github.com/xai-org/grok-build/blob/main/LICENSE)
+covers distribution of that work subject to its conditions. The
+[enterprise terms](https://spacexsi.com/legal/terms-of-service-enterprise)
+describe providing API integrations to end users. Neither reference
+establishes that the entire pinned unified executable, including its
+bundled agent service, is covered for redistribution in a public image.
+
+Keep the candidate as a temporary test mount. Before including it in a
+published image, obtain terms covering that exact distribution and identify
+the licenses and notices to ship with it. Record the evidence in the
+[supply-chain guide](../../ai-review/images/SUPPLY_CHAIN.md) at cutover.
