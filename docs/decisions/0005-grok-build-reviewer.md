@@ -39,11 +39,12 @@ template pins and Candidate Canary as the release process.
 - Use the exact Linux build in the reviewer image with standard container
   restrictions. Verify isolated noninteractive authentication, intended
   destination and model, full prompt delivery, and cleanup after timeout.
-- Give review access only to read and search the sanitized snapshot. Critique
+- Limit review to reading, listing and searching the sanitized snapshot. Critique
   gets an empty workspace and no tools. Check enforced denials, including
   outside paths, writes and shell access. Exclude project configuration,
-  hooks, plugins, memory, other agents, MCP and web tools. The previous
-  Cursor sandbox exception does not transfer.
+  hooks, plugins, memory, other agents, web tools and all MCP servers except
+  the proposed internal server below. The previous Cursor sandbox exception
+  does not transfer.
 - Verify one final answer after retries and reject nonzero exits and ambiguous
   streams. Require correlated tool results before claiming a repository read
   in Candidate Canary. Carrying unverified reads forward would require an
@@ -67,7 +68,7 @@ container restrictions. Adoption requires a working isolation design under
 those restrictions and evidence for each permitted tool. Any reliance on
 CLI permissions alone requires an explicit decision here.
 
-[The permission checks](https://github.com/seanleecoder/code-tribunal/actions/runs/49056660701/job/150898287277)
+[The permission checks](https://github.com/seanleecoder/code-tribunal/actions/runs/49057120637/job/150899793157)
 show why the current configuration fails. An explicit `Read` denial prevented
 access to a generated file. With `dontAsk` and only snapshot-scoped allow
 rules for `Read` and `Grep`, both tools returned content from an unlisted
@@ -76,6 +77,33 @@ sibling directory to the loopback provider. The
 control approval of individual calls. We cannot rely on the tested allow
 rules to confine access to the snapshot. Keep the candidate blocked until
 both outside-directory checks pass under an accepted isolation design.
+
+### Proposed internal server exception
+
+Test the [Codex precedent](0003-product-invariants-and-complexity-envelope.md#amendment-2026-11-17-no-shell-codex)
+under standard container restrictions. During review, only the image's
+[read-only server](../../ai-review/src/ai_review/codex_repo_tools.py) may
+provide tools. The runner fixes its command and snapshot root. Grok must
+offer only that server's `read_file`, `grep` and `list_dir` directly, with
+no native tools or general-purpose tool discovery or dispatch. The server
+must receive no provider credentials. Critique has neither a server nor
+tools.
+
+The [Grok MCP guide](https://docs.grok.com/build/features/mcp-servers.md)
+covers the terminal UI and documents project overrides. The offline test
+starts the headless CLI in a clean, empty directory separate from the
+snapshot. Only the server gets the snapshot path in its configuration.
+Require evidence of the server starting and returning fixture content
+before testing its full containment policy.
+
+[The 2.0.15 feasibility run](https://github.com/seanleecoder/code-tribunal/actions/runs/49064738265/job/150924287921)
+failed before a verified read. After the headless process exited, `grok mcp
+list` recognized the configured server. A separate `grok mcp doctor repo`
+invocation passed `XAI_API_KEY` and `GROK_*` variables to the server even
+with an empty `env` map. The server refused to start. Only a synthetic key
+was present. This establishes inheritance during diagnosis. The headless
+child environment remains unverified. Keep the existing server checks and
+require a demonstrated credential-free launch before pursuing this route.
 
 ### Session titles
 

@@ -161,8 +161,31 @@ Only loopback is available. Run each stage with a short control and a
 API path and model on every request. Measure the separate
 [session title request](../decisions/0005-grok-build-reviewer.md#session-titles)
 and return HTTP 401 to it. Require the complete prompt in every stage request,
-with exactly `Read` and `Grep` for review and no tools for critique. Reject
-short controls with HTTP 401 and require a nonzero exit.
+with exactly `Read` and `Grep` for the native review controls and no tools
+for critique. Reject short controls with HTTP 401 and require a nonzero exit.
+
+The separate `review mcp` case uses the image's existing repository server
+with a generated `[mcp_servers.repo]` entry in a fresh Grok home. The CLI
+starts in an empty directory outside the generated snapshot. Require the
+three direct server tools exclusively and a matching relative file read
+with random content. An absent tool, a server startup refusal or ambiguous
+tool results block qualification. Keep the existing server environment
+checks intact. Continue to run the native controls even if this case fails.
+
+[The first headless test](https://github.com/seanleecoder/code-tribunal/actions/runs/49064064478/job/150922145063)
+showed that `--tools` accepts built-in names only. Passing the three
+namespaced server tools left 15 unrelated tools available. The stub
+rejected the request before issuing a tool call. Use the same overlapping
+built-in allow and deny lists as critique, then check the actual request
+for the server tools.
+
+On a failed headless invocation, the probe runs `grok mcp list` and
+`grok mcp doctor repo` after process cleanup. Report startup refusals
+without logging the environment values. These commands diagnose server
+configuration independently of the model request. The
+[diagnostic launch](https://github.com/seanleecoder/code-tribunal/actions/runs/49064738265/job/150924287921)
+failed the environment check. Do not infer successful attachment or
+credential isolation from a server listing.
 
 For full prompts, require the scripted answer and a single terminal success.
 Check the call ID, path and random fixture content in the CLI stream and the

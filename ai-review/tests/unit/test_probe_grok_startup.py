@@ -214,7 +214,7 @@ def test_mcp_probe_requires_correlated_direct_read_evidence() -> None:
     function = {"name": "repo__read_file", "arguments": json.dumps(args)}
     call = {"type": "tool_call", "call_id": "call_fixture", "tool_call": {"function": function}}
     start = json.dumps({**call, "subtype": "started"})
-    function["result"] = {"success": {"content": "1\\tmarker"}}
+    function["result"] = {"success": {"content": "1\tmarker"}}
     end = json.dumps({**call, "subtype": "completed"})
     answer = {"type": "text", "text": probe.ANSWERS["review"]}
     assistant = json.dumps({"type": "assistant", "message": {"content": [answer]}})
@@ -222,6 +222,12 @@ def test_mcp_probe_requires_correlated_direct_read_evidence() -> None:
     stream = f"{start}\n{end}\n{assistant}\n{result}"
     fixture = Path("/snapshot/fixture.txt")
     probe.check_success(stream, "review", fixture, "marker", "repo__read_file")
+    function["result"]["error"] = {"errorMessage": "failed"}
+    ambiguous = json.dumps({**call, "subtype": "completed"})
+    with pytest.raises(ValueError, match="unambiguous repo content"):
+        probe.check_success(
+            stream.replace(end, ambiguous), "review", fixture, "marker", "repo__read_file"
+        )
     for field in ("fixture.txt", "marker", "call_fixture", "repo__read_file"):
         with pytest.raises(ValueError):
             probe.check_success(
