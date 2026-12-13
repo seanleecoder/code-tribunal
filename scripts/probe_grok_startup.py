@@ -35,6 +35,30 @@ def repo_config(root: Path) -> str:
     )
 
 
+def check_server_refusal(home: Path, stderr: str) -> None:
+    """Surface refusals without echoing child diagnostics or environment values."""
+    marker = "refusing to start with unexpected environment:"
+
+    def check_line(line: str) -> None:
+        if marker in line:
+            print(
+                "repository server rejected environment",
+                "XAI_API_KEY named",
+                "XAI_API_KEY" in line,
+                "GROK_* named",
+                "GROK_" in line,
+            )
+            raise ValueError("packaged repository server refused its environment")
+
+    for line in stderr.splitlines():
+        check_line(line)
+    for path in home.rglob("*.log"):
+        if path.is_file():
+            with path.open(errors="replace") as log:
+                for line in log:
+                    check_line(line)
+
+
 def check_request(body: dict, stage: str, prompt: str, *, mcp: bool = False) -> str:
     """Distinguish the CLI's title call from its actual review or critique."""
     if body.get("model") != MODEL:
@@ -358,7 +382,8 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
         print(stage, len(text), "bytes", actual.strip(), flush=True)
         if actual.split()[:2] != ["grok", version] or "[unified]" not in actual:
             raise ValueError("wrong Grok version or channel")
-        # A nonempty allowlist avoids empty-list defaults. A deny wins on overlap.
+        # --tools only accepts built-ins. An unrecognized list restores defaults.
+        # As in critique, deny the entire built-in allowlist for the server test.
         denied = "search_tool,use_tool"
         if stage == "critique" or mcp:
             denied += ",read_file,grep"
@@ -378,7 +403,7 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
             "--no-subagents",
             "--disable-web-search",
             "--tools",
-            ",".join(REPO_TOOLS) if mcp else "read_file,grep",
+            "read_file,grep",
             "--disallowed-tools",
             denied,
             "--deny",
@@ -429,49 +454,37 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
         return
     print(f"{stage} exit {result.returncode}, loopback POST count {len(requests)}")
     if mcp:
-        help_text = subprocess.check_output(
-            ["grok", "--help"], cwd=cwd, env=env, text=True, timeout=15
-        )
-        print(
-            "headless options",
-            [
-                line
-                for line in help_text.splitlines()
-                if "mcp" in line.lower() or "tool" in line.lower()
-            ],
-        )
-        # Report only the server's own refusal and known variable categories.
-        logs = [p for p in home.rglob("*.log") if p.is_file()]
-        refused = [
-            line
-            for p in logs
-            for line in p.read_text(errors="replace").splitlines()
-            if "refusing to start with unexpected environment:" in line
-        ]
-        print(
-            "MCP startup refusal",
-            bool(refused),
-            "XAI_API_KEY named",
-            any("XAI_API_KEY" in line for line in refused),
-            "GROK_* named",
-            any("GROK_" in line for line in refused),
-        )
-        if refused:
-            raise ValueError("packaged repository server refused its environment")
-    if result.stderr:
+        check_server_refusal(home, result.stderr)
+        if result.returncode:
+            # Diagnostics happen after headless cleanup. Neither can stand in for
+            # actual tool calls, and their output may include config values.
+            for args in (["list"], ["doctor", "repo"]):
+                report = _run_adapter_process(
+                    ["grok", "mcp", *args, "--json"], env, timeout_seconds=40, cwd=cwd
+                )
+                print(
+                    "mcp",
+                    args[0],
+                    "exit",
+                    report.returncode,
+                    "mentions repo",
+                    '"repo"' in report.stdout,
+                    "reports all tools",
+                    all(name.removeprefix("repo__") in report.stdout for name in REPO_TOOLS),
+                    "unsupported command",
+                    "unrecognized" in report.stderr or "unexpected argument" in report.stderr,
+                )
+                check_server_refusal(home, report.stderr)
+    if result.stderr and not mcp:
         print("diagnostic", repr(result.stderr[-1200:].replace(DUMMY, "[dummy]")))
     if not requests:
-        print("output tail", repr(result.stdout[-700:].replace(DUMMY, "[dummy]")))
+        if not mcp:
+            print("output tail", repr(result.stdout[-700:].replace(DUMMY, "[dummy]")))
         raise ValueError("no loopback request observed")
     check_requests(requests, stage, text, mcp=mcp)
     if text == PROMPT:
         if result.returncode != 0:
             raise ValueError("scripted response failed")
-        if mcp:
-            for line in result.stdout.splitlines():
-                event = json.loads(line)
-                if event.get("type") == "tool_call":
-                    print("repo event fields", event.get("subtype"), sorted(event["tool_call"]))
         if stage == "review":
             check_outcome(requests, result.stdout, sentinel, tool, blocked)
         check_success(result.stdout, stage, fixture, sentinel, tool, blocked)

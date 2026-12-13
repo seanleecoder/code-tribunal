@@ -194,3 +194,40 @@ def test_mcp_probe_pins_the_packaged_server_and_exclusive_tool_list() -> None:
             probe.check_requests([request(tools=invalid)], "review", probe.PROMPT, mcp=True)
     with pytest.raises(ValueError, match="critique"):
         probe.check_requests([review], "critique", probe.PROMPT, mcp=True)
+
+
+def test_mcp_probe_detects_server_refusal_without_reprinting_logs(tmp_path, capsys) -> None:
+    message = "refusing to start with unexpected environment: ['XAI_API_KEY', 'GROK_HOME']"
+    probe.check_server_refusal(tmp_path, "")
+    with pytest.raises(ValueError, match="refused its environment"):
+        probe.check_server_refusal(tmp_path, message)
+    (tmp_path / "repo.stderr.log").write_text("private diagnostic\n" + message + "\n")
+    with pytest.raises(ValueError, match="refused its environment"):
+        probe.check_server_refusal(tmp_path, "")
+    output = capsys.readouterr().out
+    assert "private diagnostic" not in output
+    assert "XAI_API_KEY named True" in output
+
+
+def test_mcp_probe_requires_correlated_direct_read_evidence() -> None:
+    args = {"path": "fixture.txt"}
+    function = {"name": "repo__read_file", "arguments": json.dumps(args)}
+    call = {"type": "tool_call", "call_id": "call_fixture", "tool_call": {"function": function}}
+    start = json.dumps({**call, "subtype": "started"})
+    function["result"] = {"success": {"content": "1\\tmarker"}}
+    end = json.dumps({**call, "subtype": "completed"})
+    answer = {"type": "text", "text": probe.ANSWERS["review"]}
+    assistant = json.dumps({"type": "assistant", "message": {"content": [answer]}})
+    result = json.dumps({"type": "result", "subtype": "success", "is_error": False})
+    stream = f"{start}\n{end}\n{assistant}\n{result}"
+    fixture = Path("/snapshot/fixture.txt")
+    probe.check_success(stream, "review", fixture, "marker", "repo__read_file")
+    for field in ("fixture.txt", "marker", "call_fixture", "repo__read_file"):
+        with pytest.raises(ValueError):
+            probe.check_success(
+                stream.replace(field, "different", 1),
+                "review",
+                fixture,
+                "marker",
+                "repo__read_file",
+            )
