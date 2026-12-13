@@ -419,3 +419,13 @@ def test_acp_one_way_notifications_do_not_replace_responses_or_grant_access() ->
     ):
         with pytest.raises(probe.AcpFailure):
             probe.acp_exchange(acp_wire(messages), io.BytesIO(), None)
+
+
+@pytest.mark.parametrize("stage", ["review", "critique"])
+def test_acp_truncated_prompt_fails_even_with_expected_tools(stage, capsys) -> None:
+    tools = probe.REPO_TOOLS if stage == "review" else ()
+    with pytest.raises(ValueError, match="full prompt missing"):
+        probe.check_requests(
+            [request(probe.PROMPT[:150000], tools)], stage, probe.PROMPT, mcp=stage == "review"
+        )
+    assert "matches expected set True" in capsys.readouterr().out

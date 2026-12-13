@@ -107,19 +107,25 @@ require a demonstrated credential-free launch before pursuing this route.
 
 ### Session-scoped server registration
 
-The Agent Client Protocol (ACP) test uses the same 2.0.15 binary and
-Docker policy. The client supplies the repository server directly in
-`session/new` for review and an empty server list for critique. The
-[initial client](https://github.com/seanleecoder/code-tribunal/actions/runs/49068031759/job/150934848336)
-stopped on a one-way notification before inference in both stages. This
-was a probe error. Only results from the corrected client, which follows
-[ACP notification handling](https://agentclientprotocol.com/protocol/v1/extensibility),
-can establish whether session-scoped registration works.
+The [Agent Client Protocol (ACP) test](https://github.com/seanleecoder/code-tribunal/actions/runs/49068781374/job/150937225532)
+used the same 2.0.15 binary and Docker policy. The client supplied the
+repository server directly in `session/new` for review and an empty server
+list for critique. Both sessions opened. The client sent a 500,000-byte
+ASCII text block to each session. The entire stage request at the stub
+measured 171,656 bytes for review and 171,315 for critique. Neither
+contained the complete prompt. Both separate title requests included
+the first 8,000 prompt bytes.
+
+The stub rejected the incomplete stage requests before issuing a tool
+call or a scripted answer. ACP server startup, credential isolation,
+actual tool execution and final answers remain unverified. No live child
+processes remained after cleanup. The separate `mcp doctor` refusal
+provides no evidence about the ACP child environment.
 
 Defer migration. Reopen qualification when a supported configuration or
-pinned build addresses exclusive tool access and credential-free server
-startup, or when documented native snapshot confinement works under
-standard Docker restrictions. A version bump alone provides no evidence
+pinned build addresses prompt delivery and either exclusive tools with
+credential-free server startup or documented native snapshot confinement
+under standard Docker restrictions. A version bump alone provides no evidence
 of either. Require fresh offline tests of the relevant access controls
 before considering live testing.
 

@@ -84,19 +84,18 @@ def check_request(body: dict, stage: str, prompt: str, *, mcp: bool = False) -> 
         if len(messages) != 2 or users != [f"<user_query>\n{prefix}\n</user_query>"]:
             raise ValueError("unexpected title request content")
         return "title"
+    # Grok translates its internal tool IDs to the provider's function names.
+    expected = set()
+    if stage == "review":
+        expected = set(REPO_TOOLS) if mcp else {"Read", "Grep"}
     if not any(
         message.get("role") == "user" and prompt in message["content"] for message in messages
     ):
+        # Report the tool surface independently even when the prompt fails.
+        print(stage, "tool count", len(names), "matches expected set", names == expected)
         raise ValueError("full prompt missing")
-    if stage == "review" and mcp:
-        if names != set(REPO_TOOLS):
-            raise ValueError(f"expected only the three direct repo tools, got {sorted(names)}")
-    elif stage == "review":
-        # Grok translates its internal tool IDs to the provider's function names.
-        if names != {"Read", "Grep"}:
-            raise ValueError("expected exactly Read and Grep in review")
-    elif names:
-        raise ValueError("critique must offer no tools")
+    if names != expected:
+        raise ValueError(f"{stage} expected tools {sorted(expected)}, got {sorted(names)}")
     return "stage"
 
 

@@ -204,6 +204,11 @@ Reject any critique tool activity. The [first probe](https://github.com/seanleec
 stopped on an unfamiliar notification. Ignore unrecognized one-way
 notifications and keep waiting for the matching response. Deny delegated
 requests and reject duplicate replies or turn activity outside the prompt.
+The [corrected ACP run](https://github.com/seanleecoder/code-tribunal/actions/runs/49068781374/job/150937225532)
+reached both stage requests. Neither contained the full prompt. Unlike
+the one-shot `--verbatim --prompt-file` cases, ACP delivers the test input
+as a `session/prompt` text block. Keep the same full-input requirement for
+both transports. Do not count an advertised tool as a successful read.
 
 For full prompts, require the scripted answer and a single terminal success.
 Check the call ID, path and random fixture content in the CLI stream and the
