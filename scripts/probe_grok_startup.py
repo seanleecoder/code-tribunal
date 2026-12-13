@@ -191,14 +191,33 @@ def acp_exchange(reader, writer, root: Path | None) -> list[dict]:
                     raise AcpFailure("activity before prompt")
                 updates.append(event)
                 continue
-            if (
-                "method" in msg
-                or type(msg.get("id")) is not int
-                or msg["id"] != number
-                or "error" in msg
-                or "result" not in msg
-            ):
-                raise AcpFailure(f"failed or mismatched ACP reply during {method}")
+            if "method" in msg:
+                raise AcpFailure(f"unexpected ACP notification during {method}")
+            if type(msg.get("id")) is not int or msg["id"] != number:
+                raise AcpFailure(f"mismatched ACP reply ID during {method}")
+            if ("result" in msg) == ("error" in msg):
+                raise AcpFailure(f"ambiguous ACP reply during {method}")
+            if "error" in msg:
+                error = msg["error"]
+                code = error.get("code")
+                label = code if type(code) is int and -32768 <= code < 0 else "other"
+                # Never echo free-form messages or error.data from the agent.
+                words = str(error.get("message", "")).lower()
+                terms = [
+                    term
+                    for term in (
+                        "auth",
+                        "model",
+                        "permission",
+                        "mcp",
+                        "capability",
+                        "config",
+                        "workspace",
+                        "network",
+                    )
+                    if term in words
+                ]
+                raise AcpFailure(f"ACP error {label} during {method}, message terms {terms}")
             return msg["result"]
 
     init = request(1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}})
@@ -690,6 +709,8 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
             if result.returncode == 1:
                 print("ACP driver", result.stdout[:120])
             print("ACP loopback POST count", len(requests))
+            if not requests:
+                raise ValueError("ACP driver failed before any inference request")
         check_requests(requests, stage, text, mcp=mcp)
         if result.returncode:
             raise ValueError("ACP driver failed")

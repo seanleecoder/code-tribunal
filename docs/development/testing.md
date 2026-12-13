@@ -156,8 +156,8 @@ synthetic key and let Grok unpack its private Node runtime in the disposable
 container layer, outside the noexec temporary directory. The image retains
 its existing reviewers.
 
-Only loopback is available. Run each stage with a short control and a
-500,000-byte ASCII prompt with `--verbatim`. Check the synthetic bearer key,
+Only loopback is available. The one-shot CLI cases run each stage with a
+short control and a 500,000-byte ASCII prompt with `--verbatim`. Check the synthetic bearer key,
 API path and model on every request. Measure the separate
 [session title request](../decisions/0005-grok-build-reviewer.md#session-titles)
 and return HTTP 401 to it. Require the complete prompt in every stage request,
@@ -186,6 +186,24 @@ configuration independently of the model request. The
 [diagnostic launch](https://github.com/seanleecoder/code-tribunal/actions/runs/49064738265/job/150924287921)
 failed the environment check. Do not infer successful attachment or
 credential isolation from a server listing.
+
+The two `acp` cases run [Grok's Agent Client Protocol interface](https://docs.grok.com/build/cli/headless-scripting.md)
+in fresh containers. The image runner supervises a test client that starts
+`grok agent stdio` in the same process group. Only the review
+[`session/new` request](https://agentclientprotocol.com/protocol/v1/session-setup)
+declares the fixed repository server. Neither stage configures a server in
+TOML or grants client filesystem, terminal or delegated access. The client
+sends the same 500,000-byte prompt as a text block and limits each reply
+to 1 MiB and the exchange to 8 MiB of received data.
+
+Require matching request and session IDs, a single `end_turn` completion,
+the exact answer, clean exit and no surviving processes. Review must also
+show the same relative read, call ID and random content at the provider
+and in [ACP tool updates](https://agentclientprotocol.com/protocol/v1/tool-calls).
+Reject any critique tool activity. In the [2.0.15 ACP run](https://github.com/seanleecoder/code-tribunal/actions/runs/49067298909/job/150932515938)
+both stages stopped at `session/new`, before a prompt reached the stub.
+A failed handshake leaves later checks unverified, including whether the
+server inherited any provider variables.
 
 For full prompts, require the scripted answer and a single terminal success.
 Check the call ID, path and random fixture content in the CLI stream and the

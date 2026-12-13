@@ -1,6 +1,6 @@
 # ADR-0005 — Replace the optional Cursor reviewer with Grok Build
 
-- **Status** — Proposed. The shipped reviewer remains Cursor.
+- **Status** — Proposed. Migration deferred. The shipped reviewer remains Cursor.
 - **Date** — 2026-12-12
 - **Scope** — Amend the named reviewers and tool policy in
   [ADR-0003](0003-product-invariants-and-complexity-envelope.md) and the CLI
@@ -104,6 +104,24 @@ with an empty `env` map. The server refused to start. Only a synthetic key
 was present. This establishes inheritance during diagnosis. The headless
 child environment remains unverified. Keep the existing server checks and
 require a demonstrated credential-free launch before pursuing this route.
+
+### Session-scoped server registration
+
+The [Agent Client Protocol (ACP) experiment](https://github.com/seanleecoder/code-tribunal/actions/runs/49067298909/job/150932515938)
+used the same 2.0.15 binary and Docker policy. The client supplied the
+repository server directly in `session/new` for review and an empty server
+list for critique. Neither session completed setup. The loopback provider
+received zero requests in both cases. No live child processes remained.
+This leaves ACP tool availability, server credentials, prompt delivery,
+title generation and final answers unverified. The separate `mcp doctor`
+refusal does not establish why ACP failed.
+
+Defer migration. Reopen qualification when a supported configuration or
+pinned build addresses exclusive tool access and credential-free server
+startup, or when documented native snapshot confinement works under
+standard Docker restrictions. A version bump alone provides no evidence
+of either. Require fresh offline tests of the relevant access controls
+before considering live testing.
 
 ### Session titles
 

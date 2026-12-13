@@ -391,3 +391,15 @@ def test_acp_driver_stall_is_bounded_by_the_image_runner(tmp_path) -> None:
             timeout_seconds=1,
             cwd=tmp_path,
         )
+
+
+def test_acp_distinguishes_session_error_from_a_mismatched_response() -> None:
+    error = {"code": -32602, "message": "missing model private-value", "data": "private-value"}
+    for message, expected in (
+        ({"id": 3, "error": error}, "ACP error -32602 during session/new"),
+        ({"id": 7, "error": error}, "mismatched ACP reply ID"),
+        ({"method": "other"}, "unexpected ACP notification"),
+    ):
+        with pytest.raises(probe.AcpFailure, match=expected) as exc:
+            probe.acp_exchange(acp_wire([*acp_replies()[:2], message]), io.BytesIO(), None)
+        assert "private-value" not in str(exc.value)
