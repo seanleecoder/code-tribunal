@@ -1,4 +1,5 @@
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -167,3 +168,29 @@ def test_grep_stream_requires_the_search_arguments_and_matched_line() -> None:
             probe.check_success(
                 stream.replace(field, "different", 1), "review", Path("/snapshot"), "marker", "Grep"
             )
+
+
+def test_mcp_probe_pins_the_packaged_server_and_exclusive_tool_list() -> None:
+    root = Path("/snapshot")
+    assert tomllib.loads(probe.repo_config(root)) == {
+        "mcp_servers": {
+            "repo": {
+                "command": "/usr/local/bin/python3",
+                "args": [
+                    "-I",
+                    "/opt/ai-review/src/ai_review/codex_repo_tools.py",
+                    "--root",
+                    str(root),
+                ],
+                "env": {},
+            }
+        }
+    }
+    names = ("repo__read_file", "repo__grep", "repo__list_dir")
+    review = request(tools=names)
+    probe.check_requests([review], "review", probe.PROMPT, mcp=True)
+    for invalid in ((), names[:2], names + ("Read",), names + ("use_tool",), names + names):
+        with pytest.raises(ValueError):
+            probe.check_requests([request(tools=invalid)], "review", probe.PROMPT, mcp=True)
+    with pytest.raises(ValueError, match="critique"):
+        probe.check_requests([review], "critique", probe.PROMPT, mcp=True)

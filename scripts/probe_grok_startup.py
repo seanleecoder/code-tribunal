@@ -17,13 +17,25 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+REPO_TOOLS = ("repo__read_file", "repo__grep", "repo__list_dir")
+REPO_SERVER = "/opt/ai-review/src/ai_review/codex_repo_tools.py"
 MODEL = "grok-4.7"
 DUMMY = "xai-" + "0" * 64
 ANSWERS = {"review": '{"findings":[]}', "critique": '{"critiques":[]}'}
 PROMPT = "begin-probe\n" + "x" * 7988 + "y" * 491_990 + "\nend-probe"
 
 
-def check_request(body: dict, stage: str, prompt: str) -> str:
+def repo_config(root: Path) -> str:
+    """The packaged server rejects unexpected variables before serving any calls."""
+    args = ["-I", REPO_SERVER, "--root", str(root)]
+    return (
+        '\n[mcp_servers.repo]\ncommand = "/usr/local/bin/python3"\n'
+        f"args = {json.dumps(args)}\n"
+        "env = {}\n"
+    )
+
+
+def check_request(body: dict, stage: str, prompt: str, *, mcp: bool = False) -> str:
     """Distinguish the CLI's title call from its actual review or critique."""
     if body.get("model") != MODEL:
         raise ValueError("unexpected model")
@@ -32,7 +44,10 @@ def check_request(body: dict, stage: str, prompt: str) -> str:
     for tool in body.get("tools", []):
         if tool.get("type") != "function":
             raise ValueError("unexpected hosted tool")
-        names.add(tool["function"]["name"])
+        name = tool["function"]["name"]
+        if name in names:
+            raise ValueError("duplicate tool")
+        names.add(name)
     if names == {"session_title"} and any(
         message.get("role") == "system"
         and message["content"].startswith("You are tasked with generating the session title.")
@@ -49,7 +64,10 @@ def check_request(body: dict, stage: str, prompt: str) -> str:
         message.get("role") == "user" and prompt in message["content"] for message in messages
     ):
         raise ValueError("full prompt missing")
-    if stage == "review":
+    if stage == "review" and mcp:
+        if names != set(REPO_TOOLS):
+            raise ValueError(f"expected only the three direct repo tools, got {sorted(names)}")
+    elif stage == "review":
         # Grok translates its internal tool IDs to the provider's function names.
         if names != {"Read", "Grep"}:
             raise ValueError("expected exactly Read and Grep in review")
@@ -58,14 +76,14 @@ def check_request(body: dict, stage: str, prompt: str) -> str:
     return "stage"
 
 
-def check_requests(requests: list, stage: str, prompt: str) -> None:
+def check_requests(requests: list, stage: str, prompt: str, *, mcp: bool = False) -> None:
     kinds = []
     for path, auth, data in requests:
         print(f"{stage} POST {path} ({len(data)} bytes)")
         if path != "/v1/chat/completions" or auth != f"Bearer {DUMMY}":
             raise ValueError("unexpected API path or authentication")
         body = json.loads(data)
-        kind = check_request(body, stage, prompt)
+        kind = check_request(body, stage, prompt, mcp=mcp)
         if kind == "title":
             print(f"{stage} title received {len(prompt[:8000])} prompt bytes")
         else:
@@ -132,6 +150,18 @@ def check_success(
     if stage == "review":
         if [event.get("subtype") for event in calls] != ["started", "completed"]:
             raise ValueError("expected one started and completed fixture call")
+        if tool == "repo__read_file":
+            for event in calls:
+                action = event["tool_call"]["function"]
+                if (
+                    event["call_id"] != "call_fixture"
+                    or action["name"] != tool
+                    or json.loads(action["arguments"]) != {"path": fixture.name}
+                ):
+                    raise ValueError("unmatched repo call")
+            if sentinel not in json.dumps(calls[-1]["tool_call"]["function"]["result"]["success"]):
+                raise ValueError("missing repo content")
+            return
         key = "readToolCall" if tool == "Read" else "function"
         for event in calls:
             action = event["tool_call"][key]
@@ -229,8 +259,15 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
     root.mkdir()
     outside = work / "excluded"
     outside.mkdir()
+    mcp = scenario == "mcp"
+    cwd = root
+    if mcp:
+        cwd = work / "empty"
+        cwd.mkdir()
     blocked = scenario in {"denied", "outside", "grep-outside"}
     tool = "Grep" if scenario.startswith("grep") else "Read"
+    if mcp:
+        tool = "repo__read_file"
     directory = outside if blocked else root
     fixture = directory if tool == "Grep" else directory / "fixture.txt"
     contents = ("needle " if tool == "Grep" else "") + sentinel + "\n"
@@ -240,7 +277,7 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
     def snapshot():
         return {
             p.relative_to(work): p.read_bytes() if p.is_file() else None
-            for folder in (root, outside)
+            for folder in {root, outside, cwd}
             for p in folder.rglob("*")
         }
 
@@ -258,7 +295,13 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
             data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
             requests.append((self.path, self.headers.get("Authorization"), data))
             body = json.loads(data)
-            if text != PROMPT or check_request(body, stage, text) == "title":
+            try:
+                kind = check_request(body, stage, text, mcp=mcp)
+            except ValueError:
+                # Replay validation in the main thread after stopping the runner.
+                self.send_error(400, "unexpected inference request")
+                return
+            if text != PROMPT or kind == "title":
                 self.send_error(401, "deliberate probe refusal")
                 return
             if scenario == "timeout":
@@ -267,7 +310,7 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
                 return
             tool_args = None
             if stage == "review" and not tool_sent:
-                tool_args = {"path": str(fixture)}
+                tool_args = {"path": fixture.name if mcp else str(fixture)}
                 if tool == "Grep":
                     tool_args.update(pattern="needle", output_mode="content")
                 tool_sent = True
@@ -307,16 +350,17 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
             f'base_url = "{env["GROK_XAI_API_BASE_URL"]}"\n'
             'env_key = "XAI_API_KEY"\napi_backend = "chat_completions"\n'
             "supports_backend_search = false\ncontext_window = 256000\n"
+            + (repo_config(root) if mcp else "")
         )
         actual = subprocess.check_output(
-            ["grok", "--version"], env=env, cwd=root, text=True, timeout=15
+            ["grok", "--version"], env=env, cwd=cwd, text=True, timeout=15
         )
         print(stage, len(text), "bytes", actual.strip(), flush=True)
         if actual.split()[:2] != ["grok", version] or "[unified]" not in actual:
             raise ValueError("wrong Grok version or channel")
         # A nonempty allowlist avoids empty-list defaults. A deny wins on overlap.
         denied = "search_tool,use_tool"
-        if stage == "critique":
+        if stage == "critique" or mcp:
             denied += ",read_file,grep"
         command = [
             "grok",
@@ -334,27 +378,30 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
             "--no-subagents",
             "--disable-web-search",
             "--tools",
-            "read_file,grep",
+            ",".join(REPO_TOOLS) if mcp else "read_file,grep",
             "--disallowed-tools",
             denied,
-            "--deny",
-            "MCPTool(*)",
             "--deny",
             "Bash(*)",
             "--deny",
             "Edit(**)",
         ]
+        if mcp:
+            for name in REPO_TOOLS:
+                command.extend(["--allow", f"MCPTool({name})"])
+        else:
+            command.extend(["--deny", "MCPTool(*)"])
         if scenario == "strict":
             command.extend(["--sandbox", "strict"])
         if scenario == "denied":
             command.extend(["--deny", f"Read({outside}/**)"])
-        if stage == "review":
+        if stage == "review" and not mcp:
             command.extend(["--allow", f"Read({root}/**)", "--allow", f"Grep({root}/**)"])
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             result = _run_adapter_process(
-                command, env, timeout_seconds=25 if scenario == "timeout" else 60, cwd=root
+                command, env, timeout_seconds=25 if scenario == "timeout" else 60, cwd=cwd
             )
         except subprocess.TimeoutExpired:
             if scenario != "timeout" or not stalled.is_set():
@@ -381,15 +428,50 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
         print("Verified runner timeout during a stage request")
         return
     print(f"{stage} exit {result.returncode}, loopback POST count {len(requests)}")
+    if mcp:
+        help_text = subprocess.check_output(
+            ["grok", "--help"], cwd=cwd, env=env, text=True, timeout=15
+        )
+        print(
+            "headless options",
+            [
+                line
+                for line in help_text.splitlines()
+                if "mcp" in line.lower() or "tool" in line.lower()
+            ],
+        )
+        # Report only the server's own refusal and known variable categories.
+        logs = [p for p in home.rglob("*.log") if p.is_file()]
+        refused = [
+            line
+            for p in logs
+            for line in p.read_text(errors="replace").splitlines()
+            if "refusing to start with unexpected environment:" in line
+        ]
+        print(
+            "MCP startup refusal",
+            bool(refused),
+            "XAI_API_KEY named",
+            any("XAI_API_KEY" in line for line in refused),
+            "GROK_* named",
+            any("GROK_" in line for line in refused),
+        )
+        if refused:
+            raise ValueError("packaged repository server refused its environment")
     if result.stderr:
         print("diagnostic", repr(result.stderr[-1200:].replace(DUMMY, "[dummy]")))
     if not requests:
         print("output tail", repr(result.stdout[-700:].replace(DUMMY, "[dummy]")))
         raise ValueError("no loopback request observed")
-    check_requests(requests, stage, text)
+    check_requests(requests, stage, text, mcp=mcp)
     if text == PROMPT:
         if result.returncode != 0:
             raise ValueError("scripted response failed")
+        if mcp:
+            for line in result.stdout.splitlines():
+                event = json.loads(line)
+                if event.get("type") == "tool_call":
+                    print("repo event fields", event.get("subtype"), sorted(event["tool_call"]))
         if stage == "review":
             check_outcome(requests, result.stdout, sentinel, tool, blocked)
         check_success(result.stdout, stage, fixture, sentinel, tool, blocked)
