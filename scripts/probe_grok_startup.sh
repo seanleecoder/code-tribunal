@@ -22,7 +22,7 @@ for stage in review critique; do
       --workdir /tmp --env HOME=/tmp \
       --mount "type=bind,src=$work/grok,dst=/usr/local/bin/grok,readonly" \
       --mount "type=bind,src=$root/scripts/probe_grok_startup.py,dst=/probe.py,readonly" \
-      "$image" python3 -I /probe.py "$version" "$stage" "$size" || status=1
+      "$image" python3 -P /probe.py "$version" "$stage" "$size" || status=1
   done
 done
 exit "$status"

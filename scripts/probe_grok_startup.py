@@ -7,10 +7,12 @@ scripts a fixture read and a final answer for the full-sized cases.
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -137,7 +139,31 @@ def check_success(stdout: str, stage: str, fixture: Path, sentinel: str) -> None
         print("Verified fixture path, call ID and content in the CLI stream")
 
 
+def live_children() -> list[str]:
+    """The probe is PID 1 in its private Docker PID namespace."""
+    if os.getpid() != 1:
+        raise RuntimeError("run inside the dedicated probe container")
+    names = []
+    for path in Path("/proc").glob("[0-9]*/status"):
+        if path.parent.name == "1":
+            continue
+        try:
+            status = dict(
+                line.split(":", 1) for line in path.read_text().splitlines() if ":" in line
+            )
+        except FileNotFoundError:
+            continue
+        if not status["State"].strip().startswith("Z"):
+            names.append(status["Name"].strip())
+    return sorted(names)
+
+
 def probe(version: str, stage: str, text: str, work: Path) -> None:
+    # Use the image's group teardown and bounded captures, including on timeout.
+    from ai_review.adapter_process import _run_adapter_process
+
+    if live_children():
+        raise RuntimeError("expected a fresh disposable container")
     requests = []
     sentinel = secrets.token_hex(24)
     fixture = work / "root" / "fixture.txt"
@@ -193,6 +219,12 @@ def probe(version: str, stage: str, text: str, work: Path) -> None:
             "GROK_TELEMETRY_ENABLED": "0",
             "GROK_XAI_API_BASE_URL": f"http://127.0.0.1:{server.server_port}/v1",
             "XAI_API_KEY": DUMMY,
+            "GROK_WORKFLOWS": "0",
+            **{
+                f"GROK_{source}_{feature}_ENABLED": "false"
+                for source in ("CLAUDE", "CURSOR")
+                for feature in ("HOOKS", "MCPS", "SKILLS", "RULES", "AGENTS")
+            },
         }
         model = "tribunal-probe"
         config = Path(env["GROK_HOME"]) / "config.toml"
@@ -222,6 +254,10 @@ def probe(version: str, stage: str, text: str, work: Path) -> None:
             model,
             "--output-format",
             "stream-json",
+            "--sandbox",
+            "strict",
+            "--permission-mode",
+            "dontAsk",
             "--no-memory",
             "--no-plan",
             "--no-subagents",
@@ -232,24 +268,38 @@ def probe(version: str, stage: str, text: str, work: Path) -> None:
             denied,
             "--deny",
             "MCPTool(*)",
+            "--deny",
+            "Bash(*)",
+            "--deny",
+            "Edit(**)",
         ]
+        if stage == "review":
+            command.extend(["--allow", f"Read({root}/**)", "--allow", f"Grep({root}/**)"])
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            result = subprocess.run(
-                command,
-                cwd=root,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=60,
-                text=True,
-                check=False,
-            )
+            result = _run_adapter_process(command, env, timeout_seconds=60, cwd=root)
         finally:
             server.shutdown()
             thread.join()
+    for _ in range(20):
+        if not live_children():
+            break
+        time.sleep(0.1)
+    print("live processes after runner cleanup", live_children())
+    runtime = Path(env["GROK_AGENT_HOST_RUNTIME_DIR"])
+    print(
+        "runtime notices",
+        [
+            path.relative_to(runtime).as_posix()
+            for path in runtime.rglob("*")
+            if path.name.lower().startswith(("license", "notice", "third-party", "third_party"))
+        ][:20],
+    )
     print(f"{stage} exit {result.returncode}, loopback POST count {len(requests)}")
+    if text == PROMPT:
+        help_text = subprocess.check_output(["grok", "--help"], cwd=root, env=env, text=True)
+        print("title options", [line for line in help_text.splitlines() if "title" in line.lower()])
     if result.stderr:
         print("diagnostic", repr(result.stderr[-1200:].replace(DUMMY, "[dummy]")))
     if not requests:
