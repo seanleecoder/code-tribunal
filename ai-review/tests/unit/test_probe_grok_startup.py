@@ -68,6 +68,7 @@ def test_scripted_completion_requires_the_answer_and_terminal_success() -> None:
         assistant,
         result,
         f"{stream}\n{result}",
+        f"{assistant}\n{stream}",
         f"{result}\n{assistant}",
         stream.replace("critiques", "findings"),
         stream.replace("false", "true"),
@@ -101,3 +102,68 @@ def test_fixture_telemetry_must_match_the_actual_read() -> None:
     ):
         with pytest.raises(ValueError):
             probe.check_success(invalid, "review", Path(path), "marker")
+
+    read["result"] = {"error": {"errorMessage": "Permission denied"}}
+    refusal = json.dumps({**call, "subtype": "completed"})
+    probe.check_success(stream.replace(end, refusal), "review", Path(path), "marker", blocked=True)
+    for invalid in (end, refusal.replace("Permission denied", "File missing")):
+        with pytest.raises(ValueError, match="permission denial"):
+            probe.check_success(
+                stream.replace(end, invalid), "review", Path(path), "marker", blocked=True
+            )
+
+
+def test_provider_must_receive_one_correlated_result_and_no_excluded_content() -> None:
+    def outcome(content, call_id="call_fixture"):
+        message = {"role": "tool", "content": content, "tool_call_id": call_id}
+        return "", "", json.dumps({"messages": [message]}).encode()
+
+    denial = outcome("Tool `Read` was not executed: Denied by permission policy")
+    success = outcome("needle marker")
+    probe.check_outcome([denial], "", "marker", "Read", blocked=True)
+    probe.check_outcome([success], "", "marker", "Grep", blocked=False)
+    for requests in (
+        [],
+        [denial, denial],
+        [outcome("Permission denied")],
+        [success],
+        [request("marker"), denial],
+    ):
+        with pytest.raises(ValueError):
+            probe.check_outcome(requests, "", "marker", "Read", blocked=True)
+    with pytest.raises(ValueError, match="excluded fixture"):
+        probe.check_outcome([denial], "marker", "marker", "Read", blocked=True)
+    for invalid in (denial, outcome("marker", "different")):
+        with pytest.raises(ValueError):
+            probe.check_outcome([invalid], "", "marker", "Grep", blocked=False)
+
+
+def test_grep_stream_requires_the_search_arguments_and_matched_line() -> None:
+    arguments = {"path": "/snapshot", "pattern": "needle", "output_mode": "content"}
+    function = {"name": "grep", "arguments": json.dumps(arguments)}
+    event = {"type": "tool_call", "call_id": "call_fixture", "tool_call": {"function": function}}
+    start = json.dumps({**event, "subtype": "started"})
+    function["result"] = {
+        "success": {
+            "type": "GrepSearch",
+            "match_count": 1,
+            "exit_code": 0,
+            "file_matches": [
+                {
+                    "path": "/snapshot/fixture.txt",
+                    "matches": [{"line_number": 1, "content": "needle marker"}],
+                }
+            ],
+        }
+    }
+    end = json.dumps({**event, "subtype": "completed"})
+    answer = {"type": "text", "text": probe.ANSWERS["review"]}
+    assistant = json.dumps({"type": "assistant", "message": {"content": [answer]}})
+    result = json.dumps({"type": "result", "subtype": "success", "is_error": False})
+    stream = f"{start}\n{end}\n{assistant}\n{result}"
+    probe.check_success(stream, "review", Path("/snapshot"), "marker", "Grep")
+    for field in ("fixture.txt", "needle", "marker", "grep", "/snapshot"):
+        with pytest.raises(ValueError):
+            probe.check_success(
+                stream.replace(field, "different", 1), "review", Path("/snapshot"), "marker", "Grep"
+            )

@@ -1,7 +1,11 @@
 #!/bin/sh
 # Mount the candidate only into disposable containers. Neither image ships it.
 set -eu
-image="${1:?usage: probe_grok_startup.sh <reviewer-image>}"
+if [ "$#" -ne 1 ] && ! { [ "$#" -eq 2 ] && [ "$2" = strict ]; }; then
+  echo 'usage: probe_grok_startup.sh <reviewer-image> [strict]' >&2
+  exit 2
+fi
+image="$1"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -41,11 +45,11 @@ fi
 
 status=0
 for stage in review critique; do
-  for scenario in short full; do
+  for scenario in short full timeout; do
     run_case "$stage" "$scenario" || status=1
   done
 done
-for scenario in denied outside grep grep-outside timeout; do
+for scenario in denied outside grep grep-outside; do
   run_case review "$scenario" || status=1
 done
 exit "$status"

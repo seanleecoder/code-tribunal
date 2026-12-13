@@ -164,12 +164,6 @@ jobs:
           docker run --rm --workdir /tmp --read-only --tmpfs /tmp --env HOME=/tmp \
             "$AI_REVIEW_REVIEWER_TAG" python -m ai_review_smoke reviewer
 
-      - name: Probe Grok CLI startup with a loopback provider
-        if: github.event_name == 'pull_request'
-        timeout-minutes: 8
-        shell: bash
-        run: scripts/probe_grok_startup.sh "$AI_REVIEW_REVIEWER_TAG"
-
       - name: Verify pinned ripgrep and effective external-directory deny
         # Spec-51 gate. Proves the pinned rg and opencode are the binaries the
         # OpenCode client resolves, and that the client's own generated config
@@ -210,6 +204,12 @@ jobs:
         # the CLI's answer unadmitted; benign lookups and recovery stay usable.
         shell: bash
         run: scripts/smoke_claude_batch_output.sh "$AI_REVIEW_REVIEWER_TAG"
+
+      - name: Probe Grok CLI startup and tool isolation with a loopback provider
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 8
+        shell: bash
+        run: scripts/probe_grok_startup.sh "$AI_REVIEW_REVIEWER_TAG"
 
       - name: Save preflighted image artifact
         if: github.event_name != 'pull_request'

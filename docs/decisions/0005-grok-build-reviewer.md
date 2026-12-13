@@ -57,13 +57,34 @@ The [offline probe](../development/testing.md#grok-build-candidate) tests
 scripted replies with a synthetic credential. Keep the current release and
 its matching settings available for rollback.
 
+### Tool isolation
+
+The [strict sandbox](https://docs.grok.com/build/features/sandbox) needs
+Bubblewrap on Linux. The reviewer image [lacks the executable](https://github.com/seanleecoder/code-tribunal/actions/runs/49055904591/job/150895786961).
+With a [test-only Bubblewrap mount](https://github.com/seanleecoder/code-tribunal/actions/runs/49056196860/job/150896753833),
+Docker refused namespace creation before any model request. Keep the existing
+container restrictions. Adoption requires a working isolation design under
+those restrictions and evidence for each permitted tool. Any reliance on
+CLI permissions alone requires an explicit decision here.
+
+[The permission checks](https://github.com/seanleecoder/code-tribunal/actions/runs/49056660701/job/150898287277)
+show why the current configuration fails. An explicit `Read` denial prevented
+access to a generated file. With `dontAsk` and only snapshot-scoped allow
+rules for `Read` and `Grep`, both tools returned content from an unlisted
+sibling directory to the loopback provider. The
+[permission rules](https://docs.grok.com/build/features/permissions)
+control approval of individual calls. We cannot rely on the tested allow
+rules to confine access to the snapshot. Keep the candidate blocked until
+both outside-directory checks pass under an accepted isolation design.
+
 ### Session titles
 
-In the [2.0.15 run](https://github.com/seanleecoder/code-tribunal/actions/runs/49021861519)
-each invocation sent an additional request to the configured provider to name
-the session. Rejecting that request at the stub still lets the main turn
-finish. By then the provider has received part of the prompt. A refusal
-cannot prevent that disclosure.
+In [both stages on 2.0.15](https://github.com/seanleecoder/code-tribunal/actions/runs/49056196860/job/150896753833),
+the CLI sent an extra request to the configured provider to name the session.
+It included the entire 20-byte control or the first 8,000 bytes of the
+500,000-byte ASCII fixture. These measurements do not establish a general
+limit for other inputs. Returning HTTP 401 still lets the main turn finish.
+By then the provider has received that prompt content.
 
 The [settings](https://docs.grok.com/build/settings/reference) and
 [headless options](https://docs.grok.com/build/cli/headless-scripting) do

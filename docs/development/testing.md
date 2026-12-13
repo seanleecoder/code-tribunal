@@ -156,15 +156,27 @@ synthetic key and let Grok unpack its private Node runtime in the disposable
 container layer, outside the noexec temporary directory. The image retains
 its existing reviewers.
 
-Only loopback is available. Run both a short control and a 500,000-byte
-prompt with `--verbatim`. Check the synthetic bearer key and model on every
-request. The [CLI also requests a session title](https://github.com/seanleecoder/code-tribunal/actions/runs/49020747666).
-Report that call separately and require the complete prompt in the user
-message of every stage request, with exactly `Read` and `Grep` for review
-and no tools for critique. Reject title requests and short controls with HTTP
-401. The CLI must fail the short controls. For full prompts, the stub sends
-a `Read` call during review and requires the random fixture content back with
-the same call ID. The CLI stream must independently show the matching start,
-completion, path and fixture bytes. Both stages must return the scripted batch and exit cleanly.
-These checks leave real authentication, containment, production admission and
-live provider behavior unverified.
+Only loopback is available. Run each stage with a short control and a
+500,000-byte ASCII prompt with `--verbatim`. Check the synthetic bearer key,
+API path and model on every request. Measure the separate
+[session title request](../decisions/0005-grok-build-reviewer.md#session-titles)
+and return HTTP 401 to it. Require the complete prompt in every stage request,
+with exactly `Read` and `Grep` for review and no tools for critique. Reject
+short controls with HTTP 401 and require a nonzero exit.
+
+For full prompts, require the scripted answer and a single terminal success.
+Check the call ID, path and random fixture content in the CLI stream and the
+correlated result at the stub. Compare an explicit read denial with requests
+outside the allowed directory using only `dontAsk` and the snapshot allow
+rules. Require permission errors and verify that the excluded file's random
+marker never reaches the stub or CLI output. Check that the generated
+workspaces remain unchanged. In each stage, stall a separate model request
+until the image's process runner times out. Check for surviving processes
+in the container's private PID namespace after every case.
+
+To reproduce the [strict sandbox experiment](../decisions/0005-grok-build-reviewer.md#tool-isolation),
+run `scripts/probe_grok_startup.sh <reviewer-image> strict` on a host with
+`dpkg-deb`. This runs only the strict review case with a checksum-verified
+Bubblewrap mount. It fails on the current GitHub runner. The regular PR
+probe tests CLI permissions independently. Neither experiment establishes
+production containment, live authentication, model availability or billing.
