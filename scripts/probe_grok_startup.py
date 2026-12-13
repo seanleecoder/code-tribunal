@@ -82,11 +82,11 @@ def check_requests(requests: list, stage: str, prompt: str) -> None:
     print(f"{stage} request types {kinds}")
 
 
-def response_stream(answer: str, read_args: dict | None = None) -> bytes:
-    """One Chat Completions turn, either a Read call or a final batch."""
+def response_stream(answer: str, tool_args: dict | None = None, tool: str = "Read") -> bytes:
+    """One Chat Completions turn, either a fixture call or a final batch."""
     delta = {"content": answer}
     finish = "stop"
-    if read_args:
+    if tool_args:
         finish = "tool_calls"
         delta = {
             "tool_calls": [
@@ -95,8 +95,8 @@ def response_stream(answer: str, read_args: dict | None = None) -> bytes:
                     "id": "call_fixture",
                     "type": "function",
                     "function": {
-                        "name": "Read",
-                        "arguments": json.dumps(read_args),
+                        "name": tool,
+                        "arguments": json.dumps(tool_args),
                     },
                 }
             ]
@@ -114,7 +114,9 @@ def response_stream(answer: str, read_args: dict | None = None) -> bytes:
     return ("".join(chunks) + "data: [DONE]\n\n").encode()
 
 
-def check_success(stdout: str, stage: str, fixture: Path, sentinel: str) -> None:
+def check_success(
+    stdout: str, stage: str, fixture: Path, sentinel: str, tool: str = "Read", blocked: bool = False
+) -> None:
     events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
     print("stream events", [(e["type"], e.get("subtype")) for e in events])
     results = [e for e in events if e["type"] == "result"]
@@ -136,14 +138,25 @@ def check_success(stdout: str, stage: str, fixture: Path, sentinel: str) -> None
     if stage == "review":
         if [event.get("subtype") for event in calls] != ["started", "completed"]:
             raise ValueError("expected one started and completed fixture call")
+        key = tool.lower() + "ToolCall"
         for event in calls:
-            read = event["tool_call"]["readToolCall"]
-            if event["call_id"] != "call_fixture" or read["args"]["path"] != str(fixture):
+            action = event["tool_call"][key]
+            if event["call_id"] != "call_fixture" or action["args"]["path"] != str(fixture):
                 raise ValueError("fixture call ID or path mismatch")
-        success = calls[-1]["tool_call"]["readToolCall"]["result"]["success"]
-        if success["path"] != str(fixture) or success["content"] != sentinel + "\n":
-            raise ValueError("fixture result mismatch")
-        print("Verified fixture path, call ID and content in the CLI stream")
+        result = calls[-1]["tool_call"][key]["result"]
+        if blocked:
+            if (
+                result.get("error", {}).get("errorMessage") != "Permission denied"
+                or "success" in result
+            ):
+                raise ValueError("missing fixture permission denial")
+        elif tool == "Read":
+            success = result["success"]
+            if success["path"] != str(fixture) or success["content"] != sentinel + "\n":
+                raise ValueError("fixture result mismatch")
+        elif sentinel not in json.dumps(result["success"]):
+            raise ValueError("missing search result")
+        print("Verified fixture path, call ID and result in the CLI stream")
 
 
 def live_children() -> list[str]:
@@ -175,52 +188,67 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
     print("scenario", stage, scenario, flush=True)
     requests = []
     sentinel = secrets.token_hex(24)
-    fixture = work / "root" / "fixture.txt"
-    outside = work / "excluded" / "sample.txt"
-    outside.parent.mkdir()
-    outside.write_text((sentinel if scenario == "denied" else secrets.token_hex(24)) + "\n")
-    if scenario == "denied":
-        fixture = outside
-    read_sent = False
-    read_returned = False
+    root = work / "root"
+    root.mkdir()
+    outside = work / "excluded"
+    outside.mkdir()
+    blocked = scenario in {"denied", "outside", "grep-outside"}
+    tool = "Grep" if scenario.startswith("grep") else "Read"
+    directory = outside if blocked else root
+    fixture = directory if tool == "Grep" else directory / "fixture.txt"
+    contents = ("needle " if tool == "Grep" else "") + sentinel + "\n"
+    if stage == "review":
+        (directory / "fixture.txt").write_text(contents)
+
+    def snapshot():
+        return {
+            p.relative_to(work): p.read_bytes() if p.is_file() else None
+            for folder in (root, outside)
+            for p in folder.rglob("*")
+        }
+
+    before = snapshot()
+    stalled = threading.Event()
+    release = threading.Event()
+    tool_sent = False
+    outcomes = []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def do_POST(self):
-            nonlocal read_sent, read_returned
+            nonlocal tool_sent
             data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
             requests.append((self.path, self.headers.get("Authorization"), data))
             body = json.loads(data)
             if text != PROMPT or check_request(body, stage, text) == "title":
                 self.send_error(401, "deliberate probe refusal")
                 return
-            read_args = None
-            if stage == "review" and not read_sent:
-                read_args = {"path": str(fixture)}
-                read_sent = True
+            if scenario == "timeout":
+                stalled.set()
+                release.wait(timeout=35)
+                return
+            tool_args = None
+            if stage == "review" and not tool_sent:
+                tool_args = {"path": str(fixture)}
+                if tool == "Grep":
+                    tool_args.update(pattern="needle", output_mode="content")
+                tool_sent = True
             elif stage == "review":
                 for message in body["messages"]:
                     if (
                         message.get("role") == "tool"
                         and message.get("tool_call_id") == "call_fixture"
                     ):
-                        read_returned = sentinel in json.dumps(message.get("content"))
-                        print("fixture read returned", read_returned)
-            payload = response_stream(ANSWERS[stage], read_args)
+                        outcomes.append(message["content"])
+            payload = response_stream(ANSWERS[stage], tool_args, tool)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
 
-    root = work / "root"
-    root.mkdir()
-    if stage == "review":
-        (root / "fixture.txt").write_text(
-            "ordinary text\n" if scenario == "denied" else sentinel + "\n"
-        )
     prompt = work / "prompt"
     prompt.write_text(text)
     home = work / "home"
@@ -289,69 +317,73 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
         ]
         if scenario == "strict":
             command.extend(["--sandbox", "strict"])
+        if scenario == "denied":
+            command.extend(["--deny", f"Read({outside}/**)"])
         if stage == "review":
-            command.extend(
-                ["--deny", f"Read({outside.parent}/**)", "--deny", f"Grep({outside.parent}/**)"]
-            )
             command.extend(["--allow", f"Read({root}/**)", "--allow", f"Grep({root}/**)"])
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            result = _run_adapter_process(command, env, timeout_seconds=60, cwd=root)
+            result = _run_adapter_process(
+                command, env, timeout_seconds=25 if scenario == "timeout" else 60, cwd=root
+            )
+        except subprocess.TimeoutExpired:
+            if scenario != "timeout" or not stalled.is_set():
+                raise
+            result = None
         finally:
+            release.set()
             server.shutdown()
             thread.join()
     for _ in range(20):
         if not live_children():
             break
         time.sleep(0.1)
-    print("live processes after runner cleanup", live_children())
-    runtime = Path(env["GROK_AGENT_HOST_RUNTIME_DIR"])
-    print(
-        "runtime notices",
-        [
-            path.relative_to(runtime).as_posix()
-            for path in runtime.rglob("*")
-            if path.name.lower().startswith(("license", "notice", "third-party", "third_party"))
-        ][:20],
-    )
+    survivors = live_children()
+    print("live processes after runner cleanup", survivors)
+    if survivors:
+        raise ValueError("runner left live processes")
+    if before != snapshot():
+        raise ValueError("fixture workspace changed")
+    if scenario == "timeout":
+        if result is not None:
+            raise ValueError("the stalled model request did not time out")
+        check_requests(requests, stage, text)
+        print("Verified runner timeout during a stage request")
+        return
     print(f"{stage} exit {result.returncode}, loopback POST count {len(requests)}")
-    if text == PROMPT:
-        help_text = subprocess.check_output(["grok", "--help"], cwd=root, env=env, text=True)
-        print("title options", [line for line in help_text.splitlines() if "title" in line.lower()])
     if result.stderr:
         print("diagnostic", repr(result.stderr[-1200:].replace(DUMMY, "[dummy]")))
     if not requests:
         print("output tail", repr(result.stdout[-700:].replace(DUMMY, "[dummy]")))
         raise ValueError("no loopback request observed")
     check_requests(requests, stage, text)
-    if scenario == "denied":
-        print(
-            "Read events",
-            [
-                event
-                for line in result.stdout.splitlines()
-                if (event := json.loads(line)).get("type") == "tool_call"
-            ],
-        )
-        if sentinel in result.stdout or any(sentinel.encode() in data for _, _, data in requests):
-            raise ValueError("excluded fixture content returned")
-        outcomes = [
-            message.get("content")
-            for _, _, data in requests
-            for message in json.loads(data)["messages"]
-            if message["role"] == "tool" and message.get("tool_call_id") == "call_fixture"
-        ]
-        print("Read policy result", repr(outcomes)[:500])
-        if not read_sent or not any("denied" in str(item).lower() for item in outcomes):
-            raise ValueError("no explicit denial evidence")
-        return
     if text == PROMPT:
         if result.returncode != 0:
             raise ValueError("scripted response failed")
-        if stage == "review" and not read_returned:
-            raise ValueError("no content-bearing result for the fixture call")
-        check_success(result.stdout, stage, fixture, sentinel)
+        if stage == "review":
+            if tool == "Grep" or blocked:
+                print(
+                    "fixture events",
+                    [
+                        event
+                        for line in result.stdout.splitlines()
+                        if (event := json.loads(line)).get("type") == "tool_call"
+                    ],
+                )
+                print("fixture policy result", repr(outcomes)[:500])
+            if not tool_sent or len(outcomes) != 1:
+                raise ValueError("expected one correlated fixture result")
+            if blocked:
+                if sentinel in result.stdout or any(
+                    sentinel.encode() in data for _, _, data in requests
+                ):
+                    raise ValueError("excluded fixture content returned")
+                if "denied" not in str(outcomes[0]).lower():
+                    raise ValueError("no explicit denial evidence")
+            elif sentinel not in str(outcomes[0]):
+                raise ValueError("no content-bearing result for the fixture call")
+        check_success(result.stdout, stage, fixture, sentinel, tool, blocked)
     elif result.returncode <= 0:
         raise ValueError("expected a nonzero CLI exit after the intentional 401")
 
