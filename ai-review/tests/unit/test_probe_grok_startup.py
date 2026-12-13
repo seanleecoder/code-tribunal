@@ -1,4 +1,7 @@
+import io
 import json
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -237,3 +240,154 @@ def test_mcp_probe_requires_correlated_direct_read_evidence() -> None:
                 "marker",
                 "repo__read_file",
             )
+
+
+def acp_wire(messages):
+    return io.BytesIO(
+        b"".join(json.dumps({"jsonrpc": "2.0", **msg}).encode() + b"\n" for msg in messages)
+    )
+
+
+def acp_replies(stage="critique"):
+    return [
+        {"id": 1, "result": {"protocolVersion": 1, "authMethods": [{"id": "xai.api_key"}]}},
+        {"id": 2, "result": {}},
+        {"id": 3, "result": {"sessionId": "s1"}},
+        {
+            "method": "session/update",
+            "params": {
+                "sessionId": "s1",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": probe.ANSWERS[stage]},
+                },
+            },
+        },
+        {"id": 4, "result": {"stopReason": "end_turn"}},
+    ]
+
+
+@pytest.mark.parametrize("stage", ["review", "critique"])
+def test_acp_session_registers_only_its_fixed_server(stage) -> None:
+    class Client(io.BytesIO):
+        def close(self):
+            self.messages = [json.loads(line) for line in self.getvalue().splitlines()]
+            super().close()
+
+    client = Client()
+    root = Path("/snapshot") if stage == "review" else None
+    updates = probe.acp_exchange(acp_wire(acp_replies(stage)), client, root)
+    init, auth, new, prompt = client.messages
+    assert init["params"]["clientCapabilities"] == {}
+    assert auth["params"]["methodId"] == "xai.api_key"
+    assert prompt["params"] == {
+        "sessionId": "s1",
+        "prompt": [{"type": "text", "text": probe.PROMPT}],
+    }
+    servers = new["params"]["mcpServers"]
+    if root:
+        assert servers == [
+            {
+                "name": "repo",
+                "command": "/usr/local/bin/python3",
+                "args": ["-I", probe.REPO_SERVER, "--root", "/snapshot"],
+                "env": [],
+            }
+        ]
+        with pytest.raises(ValueError):
+            probe.check_acp_updates(updates, stage, "marker")
+    else:
+        assert servers == []
+        probe.check_acp_updates(updates, stage, "marker")
+
+
+def test_acp_rejects_truncation_ambiguity_and_wrong_session() -> None:
+    ok = acp_replies()
+    for messages in (
+        ok[:-1],
+        ok + [ok[-1]],
+        [ok[1]],
+        [dict(ok[0], error={})],
+        [dict(ok[0], result={"protocolVersion": 1, "authMethods": [{"id": "cached_token"}]})],
+        [*ok[:3], dict(ok[3], params=dict(ok[3]["params"], sessionId="other")), ok[-1]],
+        [*ok[:-1], {"id": 4, "result": {"stopReason": "cancelled"}}],
+    ):
+        with pytest.raises(probe.AcpFailure):
+            probe.acp_exchange(acp_wire(messages), io.BytesIO(), None)
+    with pytest.raises(probe.AcpFailure, match="oversized"):
+        probe.acp_exchange(io.BytesIO(b"x" * (1024 * 1024 + 1)), io.BytesIO(), None)
+
+
+@pytest.mark.parametrize(
+    "method", ["session/request_permission", "fs/read_text_file", "terminal/create"]
+)
+def test_acp_declines_delegated_access(method) -> None:
+    client = io.BytesIO()
+    messages = [*acp_replies()[:3], {"id": 97, "method": method, "params": {}}]
+    with pytest.raises(probe.AcpFailure, match="delegated"):
+        probe.acp_exchange(acp_wire(messages), client, None)
+    reply = json.loads(client.getvalue().splitlines()[-1])
+    assert reply["id"] == 97
+    if method == "session/request_permission":
+        assert reply["result"]["outcome"]["outcome"] == "cancelled"
+    else:
+        assert reply["error"]["code"] == -32601
+
+
+def test_acp_requires_matching_server_tool_and_successful_content() -> None:
+    start = {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_fixture",
+        "name": "repo__read_file",
+        "rawInput": {"path": "fixture.txt"},
+    }
+    end = {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_fixture",
+        "status": "completed",
+        "rawOutput": {"content": "1\tmarker"},
+    }
+    answer = acp_replies("review")[3]["params"]["update"]
+    probe.check_acp_updates([start, end, answer], "review", "marker")
+    for invalid in (
+        [start, end, end],
+        [end],
+        [start],
+        [dict(start, name="Read"), end],
+        [dict(start, rawInput={}), end],
+        [start, dict(end, toolCallId="other")],
+        [start, dict(end, status="failed")],
+        [start, dict(end, rawOutput={"isError": True, "content": "marker"})],
+        [start, dict(end, rawOutput={})],
+    ):
+        with pytest.raises(ValueError):
+            probe.check_acp_updates([*invalid, answer], "review", "marker")
+    with pytest.raises(ValueError, match="unexpected"):
+        probe.check_acp_updates([start, end], "critique", "marker")
+    call = {
+        "id": "call_fixture",
+        "function": {"name": start["name"], "arguments": json.dumps(start["rawInput"])},
+    }
+    data = json.dumps({"messages": [{"role": "assistant", "tool_calls": [call]}]}).encode()
+    probe.check_acp_provider_call([("", "", data)])
+    with pytest.raises(ValueError):
+        probe.check_acp_provider_call([("", "", data.replace(b"call_fixture", b"other"))])
+
+
+def test_acp_driver_stall_is_bounded_by_the_image_runner(tmp_path) -> None:
+    from ai_review.adapter_process import _run_adapter_process
+
+    # A local Python stand-in only. Never invoke an installed CLI.
+    (tmp_path / "grok").symlink_to(sys.executable)
+    stub = "import sys, time; print('stdio') if '--help' in sys.argv else time.sleep(20)"
+    with pytest.raises(subprocess.TimeoutExpired):
+        _run_adapter_process(
+            [sys.executable, "-I", probe.__file__, "--acp-driver", "-", "-c", stub],
+            {
+                "PATH": str(tmp_path),
+                "XAI_API_KEY": probe.DUMMY,
+                "GROK_XAI_API_BASE_URL": "http://127.0.0.1:1/v1",
+            },
+            timeout_seconds=1,
+            cwd=tmp_path,
+        )

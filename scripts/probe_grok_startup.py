@@ -150,6 +150,203 @@ def response_stream(answer: str, tool_args: dict | None = None, tool: str = "Rea
     return ("".join(chunks) + "data: [DONE]\n\n").encode()
 
 
+class AcpFailure(ValueError):
+    """Fixed diagnostic only. Never include a peer's message or environment."""
+
+
+def acp_exchange(reader, writer, root: Path | None) -> list[dict]:
+    """One ACP v1 turn. The supervising process also bounds time and output."""
+    updates = []
+    remaining = 8 * 1024 * 1024
+
+    def send(message):
+        writer.write(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n")
+        writer.flush()
+
+    def request(number, method, params):
+        nonlocal remaining
+        send({"id": number, "method": method, "params": params})
+        while True:
+            line = reader.readline(1024 * 1024 + 1)
+            remaining -= len(line)
+            if not line.endswith(b"\n") or len(line) > 1024 * 1024 or remaining < 0:
+                raise AcpFailure(f"truncated or oversized ACP exchange during {method}")
+            msg = json.loads(line)
+            if msg.get("jsonrpc") != "2.0":
+                raise AcpFailure("wrong JSON-RPC version")
+            if "method" in msg and "id" in msg:
+                if msg["method"] == "session/request_permission":
+                    reply = {"result": {"outcome": {"outcome": "cancelled"}}}
+                else:
+                    reply = {"error": {"code": -32601, "message": "no client capability"}}
+                send({"id": msg["id"], **reply})
+                raise AcpFailure("agent requested delegated access")
+            if msg.get("method") == "session/update":
+                if "result" in msg or "error" in msg:
+                    raise AcpFailure("ambiguous ACP notification")
+                event = msg["params"]
+                if method not in {"session/new", "session/prompt"}:
+                    raise AcpFailure("unexpected session update")
+                if method == "session/new" and event["update"]["sessionUpdate"] not in ACP_METADATA:
+                    raise AcpFailure("activity before prompt")
+                updates.append(event)
+                continue
+            if (
+                "method" in msg
+                or type(msg.get("id")) is not int
+                or msg["id"] != number
+                or "error" in msg
+                or "result" not in msg
+            ):
+                raise AcpFailure(f"failed or mismatched ACP reply during {method}")
+            return msg["result"]
+
+    init = request(1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+    if init.get("protocolVersion") != 1:
+        raise AcpFailure("incompatible ACP version")
+    if init.get("authMethods"):
+        if not any(item["id"] == "xai.api_key" for item in init["authMethods"]):
+            raise AcpFailure("no synthetic API-key authentication method")
+        request(2, "authenticate", {"methodId": "xai.api_key", "_meta": {"headless": True}})
+    servers = []
+    if root is not None:
+        servers.append(
+            {
+                "name": "repo",
+                "command": "/usr/local/bin/python3",
+                "args": ["-I", REPO_SERVER, "--root", str(root)],
+                "env": [],
+            }
+        )
+    session = request(3, "session/new", {"cwd": str(Path.cwd()), "mcpServers": servers})[
+        "sessionId"
+    ]
+    if not isinstance(session, str) or not session:
+        raise AcpFailure("missing ACP session")
+    result = request(
+        4,
+        "session/prompt",
+        {
+            "sessionId": session,
+            "prompt": [{"type": "text", "text": PROMPT}],
+        },
+    )
+    if result.get("stopReason") != "end_turn":
+        raise AcpFailure("incomplete ACP turn")
+    if any(update["sessionId"] != session for update in updates):
+        raise AcpFailure("mismatched ACP session")
+    writer.close()
+    if reader.read(1):
+        raise AcpFailure("output after terminal ACP reply")
+    return [event["update"] for event in updates]
+
+
+ACP_METADATA = {
+    "available_commands_update",
+    "current_mode_update",
+    "config_option_update",
+    "session_info_update",
+    "usage_update",
+}
+
+
+def acp_driver(root: str, flags: list[str]) -> int:
+    # Grok shares the driver's process group and the runner's bounded stderr
+    # capture. stdout is private to the probe. No peer diagnostics go to CI.
+    command = ["grok", *flags, "agent", "stdio"]
+    try:
+        if os.environ.get("XAI_API_KEY") != DUMMY or not os.environ.get(
+            "GROK_XAI_API_BASE_URL", ""
+        ).startswith("http://127.0.0.1:"):
+            raise AcpFailure("expected the synthetic loopback environment")
+        help_result = subprocess.run(command + ["--help"], stdout=subprocess.PIPE, timeout=10)
+        if help_result.returncode:
+            raise AcpFailure("agent stdio or required options unsupported")
+        if b"stdio" not in help_result.stdout:
+            raise AcpFailure("could not verify agent stdio in command help")
+        proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            updates = acp_exchange(proc.stdout, proc.stdin, None if root == "-" else Path(root))
+            if proc.wait(timeout=5):
+                raise AcpFailure("nonzero ACP exit")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+        print(json.dumps(updates))
+        return 0
+    except AcpFailure as exc:
+        print(str(exc))
+    except (
+        OSError,
+        KeyError,
+        TypeError,
+        ValueError,
+        AttributeError,
+        subprocess.TimeoutExpired,
+    ) as exc:
+        print("ACP protocol or process failure", type(exc).__name__)
+    return 1
+
+
+def check_acp_provider_call(requests: list) -> None:
+    calls = [
+        call
+        for _, _, data in requests
+        for message in json.loads(data)["messages"]
+        if message["role"] == "assistant"
+        for call in message.get("tool_calls") or []
+    ]
+    if (
+        len(calls) != 1
+        or calls[0]["id"] != "call_fixture"
+        or calls[0]["function"]["name"] != "repo__read_file"
+        or json.loads(calls[0]["function"]["arguments"]) != {"path": "fixture.txt"}
+    ):
+        raise ValueError("missing correlated ACP provider call")
+
+
+def check_acp_updates(updates: list[dict], stage: str, sentinel: str) -> None:
+    """Require one completed relative read in review and only the scripted answer."""
+    answer = []
+    started = False
+    completed = False
+    for event in updates:
+        kind = event["sessionUpdate"]
+        if kind in ACP_METADATA:
+            continue
+        if kind == "agent_message_chunk":
+            if event["content"]["type"] != "text" or (stage == "review" and not completed):
+                raise ValueError("unexpected ACP answer chunk")
+            answer.append(event["content"]["text"])
+            continue
+        if stage != "review" or kind not in {"tool_call", "tool_call_update"}:
+            raise ValueError("unexpected ACP activity")
+        if (
+            completed
+            or event["toolCallId"] != "call_fixture"
+            or kind != ("tool_call_update" if started else "tool_call")
+        ):
+            raise ValueError("mismatched ACP tool evidence")
+        # ACP updates can omit unchanged fields, but cannot change the call.
+        for key, expected in (("name", "repo__read_file"), ("rawInput", {"path": "fixture.txt"})):
+            if (not started or key in event) and event.get(key) != expected:
+                raise ValueError("missing or changed ACP tool identity or input")
+        started = True
+        status = event.get("status", "pending")
+        if status == "completed":
+            output = event.get("rawOutput")
+            if isinstance(output, dict) and (output.get("isError") or "error" in output):
+                raise ValueError("contradictory ACP tool result")
+            if sentinel not in json.dumps([output, event.get("content")]):
+                raise ValueError("missing ACP fixture result")
+            completed = True
+        elif status not in {"pending", "in_progress"}:
+            raise ValueError("failed ACP tool")
+    if completed != (stage == "review") or "".join(answer) != ANSWERS[stage]:
+        raise ValueError("incomplete ACP evidence or wrong answer")
+
+
 def check_success(
     stdout: str, stage: str, fixture: Path, sentinel: str, tool: str = "Read", blocked: bool = False
 ) -> None:
@@ -286,9 +483,10 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
     root.mkdir()
     outside = work / "excluded"
     outside.mkdir()
-    mcp = scenario == "mcp"
+    acp = scenario == "acp"
+    mcp = scenario == "mcp" or (acp and stage == "review")
     cwd = root
-    if mcp:
+    if mcp or acp:
         cwd = work / "empty"
         cwd.mkdir()
     blocked = scenario in {"denied", "outside", "grep-outside"}
@@ -326,8 +524,8 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
                 kind = check_request(body, stage, text, mcp=mcp)
             except ValueError as exc:
                 # Record the headless result independently of later MCP diagnostics.
-                if mcp:
-                    print("headless validation failed", exc)
+                if mcp or acp:
+                    print(scenario, "validation failed", exc)
                 # Replay validation in the main thread after stopping the runner.
                 self.send_error(400, "unexpected inference request")
                 return
@@ -380,7 +578,7 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
             f'base_url = "{env["GROK_XAI_API_BASE_URL"]}"\n'
             'env_key = "XAI_API_KEY"\napi_backend = "chat_completions"\n'
             "supports_backend_search = false\ncontext_window = 256000\n"
-            + (repo_config(root) if mcp else "")
+            + (repo_config(root) if scenario == "mcp" else "")
         )
         actual = subprocess.check_output(
             ["grok", "--version"], env=env, cwd=cwd, text=True, timeout=15
@@ -394,14 +592,8 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
         if stage == "critique" or mcp:
             denied += ",read_file,grep"
         command = [
-            "grok",
-            "--verbatim",
-            "--prompt-file",
-            str(prompt),
             "--model",
             model,
-            "--output-format",
-            "stream-json",
             "--permission-mode",
             "dontAsk",
             "--no-memory",
@@ -428,6 +620,25 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
             command.extend(["--deny", f"Read({outside}/**)"])
         if stage == "review" and not mcp:
             command.extend(["--allow", f"Read({root}/**)", "--allow", f"Grep({root}/**)"])
+        if acp:
+            command = [
+                sys.executable,
+                "-I",
+                str(Path(__file__).resolve()),
+                "--acp-driver",
+                str(root) if mcp else "-",
+                *command,
+            ]
+        else:
+            command = [
+                "grok",
+                "--verbatim",
+                "--prompt-file",
+                str(prompt),
+                "--output-format",
+                "stream-json",
+                *command,
+            ]
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -435,7 +646,7 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
                 command, env, timeout_seconds=25 if scenario == "timeout" else 60, cwd=cwd
             )
         except subprocess.TimeoutExpired:
-            if scenario != "timeout" or not stalled.is_set():
+            if not acp and (scenario != "timeout" or not stalled.is_set()):
                 raise
             result = None
         finally:
@@ -457,6 +668,36 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
             raise ValueError("the stalled model request did not time out")
         check_requests(requests, stage, text)
         print("Verified runner timeout during a stage request")
+        return
+    if acp:
+        if result is None:
+            check_server_refusal(home, "")
+            raise ValueError("ACP driver timed out")
+        check_server_refusal(home, result.stderr)
+        if result.returncode:
+            print(
+                "ACP CLI argument error",
+                any(
+                    flag in result.stderr
+                    for flag in (
+                        "unexpected argument",
+                        "unrecognized subcommand",
+                        "cannot be used with",
+                    )
+                ),
+            )
+            # Only the test driver's fixed diagnostics are written to stdout.
+            if result.returncode == 1:
+                print("ACP driver", result.stdout[:120])
+            print("ACP loopback POST count", len(requests))
+        check_requests(requests, stage, text, mcp=mcp)
+        if result.returncode:
+            raise ValueError("ACP driver failed")
+        if mcp:
+            check_outcome(requests, result.stdout, sentinel, tool, False)
+            check_acp_provider_call(requests)
+        check_acp_updates(json.loads(result.stdout), stage, sentinel)
+        print("Verified ACP turn", stage)
         return
     print(f"{stage} exit {result.returncode}, loopback POST count {len(requests)}")
     if mcp:
@@ -500,5 +741,7 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--acp-driver":
+        sys.exit(acp_driver(sys.argv[2], sys.argv[3:]))
     with TemporaryDirectory() as directory:
         probe(sys.argv[1], sys.argv[2], sys.argv[3], Path(directory))

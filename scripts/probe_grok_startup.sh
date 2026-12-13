@@ -46,7 +46,7 @@ fi
 status=0
 run_case review mcp || status=1
 for stage in review critique; do
-  for scenario in short full timeout; do
+  for scenario in acp short full timeout; do
     run_case "$stage" "$scenario" || status=1
   done
 done
