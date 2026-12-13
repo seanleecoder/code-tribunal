@@ -107,14 +107,14 @@ require a demonstrated credential-free launch before pursuing this route.
 
 ### Session-scoped server registration
 
-The [Agent Client Protocol (ACP) experiment](https://github.com/seanleecoder/code-tribunal/actions/runs/49067298909/job/150932515938)
-used the same 2.0.15 binary and Docker policy. The client supplied the
-repository server directly in `session/new` for review and an empty server
-list for critique. Neither session completed setup. The loopback provider
-received zero requests in both cases. No live child processes remained.
-This leaves ACP tool availability, server credentials, prompt delivery,
-title generation and final answers unverified. The separate `mcp doctor`
-refusal does not establish why ACP failed.
+The Agent Client Protocol (ACP) test uses the same 2.0.15 binary and
+Docker policy. The client supplies the repository server directly in
+`session/new` for review and an empty server list for critique. The
+[initial client](https://github.com/seanleecoder/code-tribunal/actions/runs/49068031759/job/150934848336)
+stopped on a one-way notification before inference in both stages. This
+was a probe error. Only results from the corrected client, which follows
+[ACP notification handling](https://agentclientprotocol.com/protocol/v1/extensibility),
+can establish whether session-scoped registration works.
 
 Defer migration. Reopen qualification when a supported configuration or
 pinned build addresses exclusive tool access and credential-free server

@@ -200,10 +200,10 @@ Require matching request and session IDs, a single `end_turn` completion,
 the exact answer, clean exit and no surviving processes. Review must also
 show the same relative read, call ID and random content at the provider
 and in [ACP tool updates](https://agentclientprotocol.com/protocol/v1/tool-calls).
-Reject any critique tool activity. In the [2.0.15 ACP run](https://github.com/seanleecoder/code-tribunal/actions/runs/49067298909/job/150932515938)
-both stages stopped at `session/new`, before a prompt reached the stub.
-A failed handshake leaves later checks unverified, including whether the
-server inherited any provider variables.
+Reject any critique tool activity. The [first probe](https://github.com/seanleecoder/code-tribunal/actions/runs/49067298909/job/150932515938)
+stopped on an unfamiliar notification. Ignore unrecognized one-way
+notifications and keep waiting for the matching response. Deny delegated
+requests and reject duplicate replies or turn activity outside the prompt.
 
 For full prompts, require the scripted answer and a single terminal success.
 Check the call ID, path and random fixture content in the CLI stream and the

@@ -163,62 +163,77 @@ def acp_exchange(reader, writer, root: Path | None) -> list[dict]:
         writer.write(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n")
         writer.flush()
 
-    def request(number, method, params):
+    def receive(method):
         nonlocal remaining
-        send({"id": number, "method": method, "params": params})
         while True:
             line = reader.readline(1024 * 1024 + 1)
+            if not line and method == "shutdown":
+                return None
             remaining -= len(line)
             if not line.endswith(b"\n") or len(line) > 1024 * 1024 or remaining < 0:
                 raise AcpFailure(f"truncated or oversized ACP exchange during {method}")
             msg = json.loads(line)
             if msg.get("jsonrpc") != "2.0":
                 raise AcpFailure("wrong JSON-RPC version")
-            if "method" in msg and "id" in msg:
+            if "method" not in msg:
+                return msg
+            if "id" in msg:
+                if method == "shutdown":
+                    raise AcpFailure("request after terminal ACP reply")
                 if msg["method"] == "session/request_permission":
                     reply = {"result": {"outcome": {"outcome": "cancelled"}}}
                 else:
                     reply = {"error": {"code": -32601, "message": "no client capability"}}
                 send({"id": msg["id"], **reply})
                 raise AcpFailure("agent requested delegated access")
-            if msg.get("method") == "session/update":
-                if "result" in msg or "error" in msg:
-                    raise AcpFailure("ambiguous ACP notification")
-                event = msg["params"]
-                if method not in {"session/new", "session/prompt"}:
-                    raise AcpFailure("unexpected session update")
-                if method == "session/new" and event["update"]["sessionUpdate"] not in ACP_METADATA:
-                    raise AcpFailure("activity before prompt")
-                updates.append(event)
+            if (
+                "result" in msg
+                or "error" in msg
+                or not isinstance(msg["method"], str)
+                or not msg["method"]
+                or not isinstance(msg.get("params", {}), (dict, list))
+            ):
+                raise AcpFailure("ambiguous ACP notification")
+            # ACP extensibility: unrecognized one-way notifications require
+            # no action. Only session/update can contribute turn evidence.
+            if msg["method"] != "session/update":
                 continue
-            if "method" in msg:
-                raise AcpFailure(f"unexpected ACP notification during {method}")
-            if type(msg.get("id")) is not int or msg["id"] != number:
-                raise AcpFailure(f"mismatched ACP reply ID during {method}")
-            if ("result" in msg) == ("error" in msg):
-                raise AcpFailure(f"ambiguous ACP reply during {method}")
-            if "error" in msg:
-                error = msg["error"]
-                code = error.get("code")
-                label = code if type(code) is int and -32768 <= code < 0 else "other"
-                # Never echo free-form messages or error.data from the agent.
-                words = str(error.get("message", "")).lower()
-                terms = [
-                    term
-                    for term in (
-                        "auth",
-                        "model",
-                        "permission",
-                        "mcp",
-                        "capability",
-                        "config",
-                        "workspace",
-                        "network",
-                    )
-                    if term in words
-                ]
-                raise AcpFailure(f"ACP error {label} during {method}, message terms {terms}")
-            return msg["result"]
+            event = msg["params"]
+            if method not in {"session/new", "session/prompt", "shutdown"}:
+                raise AcpFailure("unexpected session update")
+            if method != "session/prompt" and event["update"]["sessionUpdate"] not in ACP_METADATA:
+                raise AcpFailure("activity outside prompt")
+            updates.append(event)
+
+    def request(number, method, params):
+        send({"id": number, "method": method, "params": params})
+        msg = receive(method)
+        if type(msg.get("id")) is not int or msg["id"] != number:
+            raise AcpFailure(f"mismatched ACP reply ID during {method}")
+        if ("result" in msg) == ("error" in msg):
+            raise AcpFailure(f"ambiguous ACP reply during {method}")
+        if "error" in msg:
+            error = msg["error"]
+            code = error.get("code")
+            label = code if type(code) is int and -32768 <= code < 0 else "other"
+            # Never echo free-form messages or error.data from the agent.
+            words = str(error.get("message", "")).lower()
+            terms = [
+                term
+                for term in (
+                    "auth",
+                    "model",
+                    "permission",
+                    "mcp",
+                    "capability",
+                    "config",
+                    "workspace",
+                    "network",
+                )
+                if term in words
+            ]
+            raise AcpFailure(f"ACP error {label} during {method}, message terms {terms}")
+        return msg["result"]
 
     init = request(1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}})
     if init.get("protocolVersion") != 1:
@@ -252,11 +267,11 @@ def acp_exchange(reader, writer, root: Path | None) -> list[dict]:
     )
     if result.get("stopReason") != "end_turn":
         raise AcpFailure("incomplete ACP turn")
+    writer.close()
+    if receive("shutdown") is not None:
+        raise AcpFailure("duplicate terminal ACP reply")
     if any(update["sessionId"] != session for update in updates):
         raise AcpFailure("mismatched ACP session")
-    writer.close()
-    if reader.read(1):
-        raise AcpFailure("output after terminal ACP reply")
     return [event["update"] for event in updates]
 
 

@@ -398,8 +398,24 @@ def test_acp_distinguishes_session_error_from_a_mismatched_response() -> None:
     for message, expected in (
         ({"id": 3, "error": error}, "ACP error -32602 during session/new"),
         ({"id": 7, "error": error}, "mismatched ACP reply ID"),
-        ({"method": "other"}, "unexpected ACP notification"),
+        ({"method": "other", "result": {}}, "ambiguous ACP notification"),
     ):
         with pytest.raises(probe.AcpFailure, match=expected) as exc:
             probe.acp_exchange(acp_wire([*acp_replies()[:2], message]), io.BytesIO(), None)
         assert "private-value" not in str(exc.value)
+
+
+def test_acp_one_way_notifications_do_not_replace_responses_or_grant_access() -> None:
+    replies = acp_replies()
+    notice = {"method": "_vendor/progress", "params": {"message": "ignored"}}
+    wire = acp_wire([*replies[:2], notice, *replies[2:], notice])
+    updates = probe.acp_exchange(wire, io.BytesIO(), None)
+    assert updates == [replies[3]["params"]["update"]]
+    for messages in (
+        [*replies[:2], notice],
+        [*replies[:2], dict(notice, id=22), *replies[2:]],
+        [*replies[:2], replies[3], *replies[2:]],
+        [*replies, replies[3]],
+    ):
+        with pytest.raises(probe.AcpFailure):
+            probe.acp_exchange(acp_wire(messages), io.BytesIO(), None)
