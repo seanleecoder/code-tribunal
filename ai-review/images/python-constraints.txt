@@ -11,4 +11,4 @@ jsonschema==4.26.0
 referencing==0.37.0
 requests==2.34.2
 rpds-py==2026.9.1
-urllib3==2.8.0
+urllib3==2.8.1
