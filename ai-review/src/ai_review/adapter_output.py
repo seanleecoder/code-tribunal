@@ -522,6 +522,10 @@ def _load_codex_stream(
 
     The runner has already rejected a nonzero CLI exit, as it does for every
     seat. Codex runs without a shell, so a command item is outside the contract.
+    Code-mode ``tool_call`` items describe cell execution only. An ``exec`` has
+    a matching start and completion, while ``wait`` can report completion alone.
+    A yielded cell can read the repository after ``exec`` completes, so only
+    the separate MCP items count toward repository health, regardless of order.
     A ``failed`` repository MCP call without an ``error`` is a tool-reported
     result (missing file, refused path, no match); a set ``error`` means the
     call itself failed, including a server-side search failure. A built-in
@@ -589,6 +593,21 @@ def _load_codex_stream(
             item_id, item_type = item["id"], item.get("type")
             if item_id in finished:
                 raise SchemaValidationError("Codex stream repeated a completed item")
+            previous = active.get(item_id)
+            if previous is not None and (
+                kind == "item.started" or previous.get("type") != item_type
+            ):
+                raise SchemaValidationError("Codex stream reused an active item id")
+            if item_type == "tool_call":
+                tool = item.get("tool")
+                if (
+                    not item_id
+                    or item.keys() != {"id", "type", "tool"}
+                    or not isinstance(tool, str)
+                    or tool not in {"exec", "wait"}
+                    or kind == "item.updated"
+                ):
+                    raise SchemaValidationError("Invalid Codex code-mode call")
             if kind != "item.completed":
                 active[item_id] = item
                 continue
@@ -598,6 +617,9 @@ def _load_codex_stream(
                 if not isinstance(item.get("text"), str):
                     raise SchemaValidationError("Codex agent_message must contain text")
                 answer = item["text"]
+            elif item_type == "tool_call":
+                if previous != item and not (previous is None and item["tool"] == "wait"):
+                    raise SchemaValidationError("Codex code-mode call has no matching start")
             elif item_type == "mcp_tool_call":
                 builtin = _is_codex_builtin_call(item)
                 if item.get("server") != CODEX_REPO_SERVER and not builtin:
