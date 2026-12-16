@@ -104,14 +104,103 @@ def with_events(data: dict, events: list[dict]) -> dict:
     return {**data, "stdout": "\n".join(map(json.dumps, events)) + "\n"}
 
 
-def with_failed_repository_call(events: list[dict]) -> list[dict]:
-    """Splice mcp-operational's failed repository call in after turn.started."""
-    failed = [e for e in events_of(capture("mcp-operational")) if "item" in e]
-    failed = [e for e in failed if e["item"].get("type") == "mcp_tool_call"]
+def failed_repository_call() -> list[dict]:
+    events = events_of(capture("mcp-operational"))
+    failed = [e for e in events if e.get("item", {}).get("type") == "mcp_tool_call"]
     for event in failed:
         event["item"]["id"] = "item_failed"
+    return failed
+
+
+def with_failed_repository_call(events: list[dict]) -> list[dict]:
+    """Splice mcp-operational's failed repository call in after turn.started."""
     turn = next(i for i, e in enumerate(events) if e["type"] == "turn.started")
-    return [*events[: turn + 1], *failed, *events[turn + 1 :]]
+    return [*events[: turn + 1], *failed_repository_call(), *events[turn + 1 :]]
+
+
+def test_code_mode_calls_preserve_the_exact_answer() -> None:
+    assert load(capture("exec-read")) == load(capture("mcp-read"))
+    assert load(capture("exec-wait")) == {"findings": []}
+
+
+@pytest.mark.parametrize("abandoned", [False, True])
+def test_completed_cells_cannot_hide_failed_repository_calls(abandoned: bool) -> None:
+    data = capture("exec-read")
+    events = events_of(data)
+    call = failed_repository_call()
+    if abandoned:
+        call.pop()  # The MCP call starts but never finishes.
+    # Wrap the failed attempt in its own cell, before the captured successful read.
+    cell = {"id": "cell_failed", "type": "tool_call", "tool": "exec"}
+    failed = [
+        {"type": "item.started", "item": cell},
+        *call,
+        {"type": "item.completed", "item": cell},
+    ]
+    with pytest.raises(AdapterModelError, match="all failed operationally"):
+        load(with_events(data, [*events[:2], *failed, *events[-2:]]))
+    assert load(with_events(data, [*events[:2], *failed, *events[2:]])) == load(data)
+
+
+@pytest.mark.parametrize(
+    "tool", ["exec_command", "apply_patch", "request_user_input_async", "", None, [], {}]
+)
+def test_only_code_mode_execution_tools_are_admitted(tool: object) -> None:
+    data = capture("exec-wait")
+    events = events_of(data)
+    wait = next(e["item"] for e in events if e.get("item", {}).get("tool") == "wait")
+    wait["tool"] = tool
+    with pytest.raises(SchemaValidationError):
+        load(with_events(data, events))
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "no-start",
+        "no-end",
+        "duplicate-start",
+        "duplicate-end",
+        "changed-tool",
+        "extra-field",
+        "missing-tool",
+        "update",
+        "colliding-start",
+        "colliding-end",
+        "changed-type",
+    ],
+)
+def test_code_mode_call_lifecycle_is_checked(damage: str) -> None:
+    data = capture("exec-read")
+    events = events_of(data)
+    start, read, _, end = events[2:6]
+    if damage == "no-start":
+        events.remove(start)
+    elif damage == "no-end":
+        events.remove(end)
+    elif damage == "duplicate-start":
+        events.insert(3, start)
+    elif damage == "duplicate-end":
+        events.insert(6, end)
+    elif damage == "changed-tool":
+        end["item"]["tool"] = "wait"
+    elif damage == "extra-field":
+        end["item"]["error"] = "failed"
+    elif damage == "missing-tool":
+        del start["item"]["tool"]
+    elif damage == "update":
+        events.insert(3, {**start, "type": "item.updated"})
+    elif damage == "colliding-start":
+        read["item"]["id"] = start["item"]["id"]
+    elif damage == "colliding-end":
+        events[4] = {
+            "type": "item.completed",
+            "item": {"id": read["item"]["id"], "type": "tool_call", "tool": "wait"},
+        }
+    else:
+        end["item"]["type"] = "reasoning"
+    with pytest.raises(SchemaValidationError):
+        load(with_events(data, events))
 
 
 def _with_startup_error(data: dict, message: str) -> dict:
@@ -246,6 +335,7 @@ def test_events_split_only_at_newlines() -> None:
         ("missing-host", "model_error"),
         ("terminal", "model_error"),
         ("mcp-read", "success"),
+        ("exec-read", "success"),
         ("mcp-tool-error", "success"),
         ("mcp-operational", "model_error"),
         ("list-mcp-resources", "success"),

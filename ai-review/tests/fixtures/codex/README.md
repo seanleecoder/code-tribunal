@@ -51,3 +51,12 @@ build and stub; the thread ID and sentinel are replaced. After a completed read,
 the scripted cell starts a second read and then throws (`console` is undefined
 in code mode). In this race Codex emits `item.started` for the second read and
 never `item.completed`, then completes the turn with exit 0 and a valid answer.
+
+`exec-read` and `exec-wait` capture Codex 0.178.0 on 2026-12-16. The former
+comes from the Linux/amd64 `0/read` case in
+[workflow run 49735343230](https://github.com/seanleecoder/code-tribunal/actions/runs/49735343230/job/153210993402).
+An `exec` tool call starts and finishes around a separate repository MCP read.
+The latter comes from the Termux aarch64 CLI against the same loopback stub,
+scripted to yield a cell and call `wait` for its result. The MCP read occurs
+after `exec` completes, and `wait` has only a completion event. Thread IDs and
+the random read sentinel are replaced.
