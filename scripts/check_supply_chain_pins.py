@@ -5,7 +5,7 @@ Renovate keeps these pins current but never rejects a mutable reference, and
 zizmor (scripts/check_workflow_pins.py) audits only GitHub Actions workflows.
 What remains here is project-specific: Dockerfile digests, the image pins shared
 by the GitHub and GitLab templates, the lockfile and constraint usage in the
-Dockerfiles, and the hand-maintained Cursor pin.
+Dockerfiles, and the hand-maintained CLI download pins.
 
 Stdlib-only: the image publishing workflow runs this before any dependency install.
 """
@@ -28,6 +28,7 @@ PACKAGE_JSON = IMAGES / "package.json"
 PYTHON_CONSTRAINTS = IMAGES / "python-constraints.txt"
 DEV_REQUIREMENTS = ROOT / "requirements-dev.txt"
 CURSOR_AGENT_PIN = IMAGES / "cursor-agent.pin"
+GROK_CLI_PIN = IMAGES / "grok-cli.pin"
 
 DIGEST = r"@sha256:[0-9a-f]{64}"
 IMAGE_PIN_KEYS = ("AI_REVIEW_BASE_IMAGE", "AI_REVIEW_REVIEWER_IMAGE", "AI_REVIEW_TRUSTED_IMAGE_SHA")
@@ -252,9 +253,8 @@ def _npm_issues(reviewer: str, package: dict[str, dict[str, str]]) -> list[str]:
     return issues
 
 
-def _cursor_pin_issues(text: str) -> list[str]:
-    """Reject missing fields and placeholder digests in the Cursor download pin."""
-    name = CURSOR_AGENT_PIN.name
+def _cli_pin_issues(name: str, text: str) -> list[str]:
+    """Reject missing fields and placeholder digests in CLI download pins."""
     values: dict[str, str] = {}
     for line in text.splitlines():
         key, separator, value = line.strip().partition("=")
@@ -286,7 +286,8 @@ def issues() -> list[str]:
         *_exact_requirement_issues("requirements-dev.txt", _read(DEV_REQUIREMENTS), markers=True),
         *_pip_install_issues(base, constraints),
         *_npm_issues(reviewer, package),
-        *_cursor_pin_issues(_read(CURSOR_AGENT_PIN)),
+        *_cli_pin_issues(CURSOR_AGENT_PIN.name, _read(CURSOR_AGENT_PIN)),
+        *_cli_pin_issues(GROK_CLI_PIN.name, _read(GROK_CLI_PIN)),
     ]
 
 

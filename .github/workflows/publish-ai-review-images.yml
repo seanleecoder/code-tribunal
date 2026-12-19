@@ -205,6 +205,12 @@ jobs:
         shell: bash
         run: scripts/smoke_claude_batch_output.sh "$AI_REVIEW_REVIEWER_TAG"
 
+      - name: Probe Grok CLI startup and tool isolation with a loopback provider
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 8
+        shell: bash
+        run: scripts/probe_grok_startup.sh "$AI_REVIEW_REVIEWER_TAG"
+
       - name: Save preflighted image artifact
         if: github.event_name != 'pull_request'
         shell: bash
