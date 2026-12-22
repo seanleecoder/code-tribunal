@@ -7,6 +7,38 @@ versioning.
 
 ## [Unreleased]
 
+## [3.1.3] - 2026-12-22
+
+### Changed
+
+- Upgrade Claude Code to 2.1.354, Codex to 0.179.0 and OpenCode to 2.6.6.
+- Codex 0.178.0 and later report code-mode execution as `tool_call` items. The
+  Codex stream reader now accepts `exec` and `wait` calls and checks their
+  lifecycle. They never count as repository reads: only the repository tool
+  server's own results do. Unknown tools, reused item IDs and shell commands are
+  still rejected.
+- Refresh the Python 3.15.3-slim-trixie and Debian trixie-slim base digests, and
+  upgrade the Node builder to 26.15.1, PyYAML to 6.0.5 and urllib3 to 2.8.1.
+  Contributor mypy is 2.5.0, Ruff is 0.17.8 and types-PyYAML is
+  6.0.12.20261220.
+
+### Upgrade
+
+Take the base image, reviewer image and canonical template together: GitHub
+callers re-pin the reusable workflow to the release commit, and GitLab
+deployments copy `ai-review/ci/review.gitlab-ci.yml` from `v3.1.3` unchanged.
+No configuration or state change is needed from 3.1.2.
+
+### Known limitations
+
+Cursor's repository reads remain `unverified`, and its deny policy is still
+unwitnessed at runtime. Cursor Agent stays at 2026.11.22-e9042b2, outside the
+default roster and with `--sandbox disabled`; it was not probed again for this
+release. GitLab source snapshots are live-tested only on detached merge request
+pipelines. This release's canary is panel and lifecycle. The other
+[carried live-coverage gaps](docs/evidence/RUNBOOK.md#carried-coverage-gaps)
+remain, including fork-based platform checks.
+
 ## [3.1.2] - 2026-12-12
 
 ### Changed
