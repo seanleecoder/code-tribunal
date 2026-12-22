@@ -11,7 +11,7 @@ rather than archived. `git log` holds them, and a completed spec describes work
 already visible in the code, tests, and [`CHANGELOG.md`](../../CHANGELOG.md).
 Read those for current behavior.
 
-Last reviewed against main at `645ba6f` on 2026-12-12. Decisions about shipped
+Last reviewed against main at `c910379` on 2026-12-22. Decisions about shipped
 work were pruned from this page on 2026-11-15; the previous revision in git
 history holds the full 2026-10-13 to 2026-10-26 log and the completed release
 sequence.
