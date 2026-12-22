@@ -4,7 +4,7 @@
   "private": true,
   "description": "Pinned reviewer CLI dependencies for ai-review/images/reviewer.Dockerfile",
   "dependencies": {
-    "@anthropic-ai/claude-code": "2.1.354",
+    "@anthropic-ai/claude-code": "2.1.355",
     "@openai/codex": "0.179.0",
     "@opencode/cli": "2.6.6"
   }
