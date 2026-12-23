@@ -6,9 +6,11 @@ scripts fixture calls and final answers or stalls for timeout controls.
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -23,6 +25,14 @@ MODEL = "grok-4.7"
 DUMMY = "xai-" + "0" * 64
 ANSWERS = {"review": '{"findings":[]}', "critique": '{"critiques":[]}'}
 PROMPT = "begin-probe\n" + "x" * 7988 + "y" * 491_990 + "\nend-probe"
+SANDBOX_PROFILE = "landlock-probe"
+RUNTIME_DIR = "/opt/grok-runtime"
+# strict is the only built-in base that limits reads. A deny list would require
+# Bubblewrap. Child networking stays on so the profile tests file access alone.
+SANDBOX_CONFIG = (
+    f'[profiles.{SANDBOX_PROFILE}]\nextends = "strict"\n'
+    f'restrict_network = false\nread_write = ["{RUNTIME_DIR}"]\n'
+)
 
 
 def repo_config(root: Path) -> str:
@@ -57,6 +67,22 @@ def check_server_refusal(home: Path, stderr: str) -> None:
             with path.open(errors="replace") as log:
                 for line in log:
                     check_line(line)
+
+
+def landlock_abi() -> int:
+    """The kernel's Landlock ABI, or -1 when it or the container refuses the call."""
+    create_ruleset, version_flag = 444, 1
+    return ctypes.CDLL(None, use_errno=True).syscall(create_ruleset, None, 0, version_flag)
+
+
+def check_sandbox_applied(home: Path) -> None:
+    """Built-in profiles can continue unenforced, so require the CLI's own event."""
+    log = home / ".grok/sessions/sandbox-events.jsonl"
+    lines = log.read_text().splitlines() if log.is_file() else []
+    events = [json.loads(line) for line in lines if line.strip()]
+    print("sandbox events", [(e.get("event_type"), e.get("enforced")) for e in events])
+    if not any(e.get("profile") == SANDBOX_PROFILE and e.get("enforced") is True for e in events):
+        raise ValueError("no evidence that the sandbox profile was enforced")
 
 
 def check_request(body: dict, stage: str, prompt: str, *, mcp: bool = False) -> str:
@@ -381,7 +407,13 @@ def check_acp_updates(updates: list[dict], stage: str, sentinel: str) -> None:
 
 
 def check_success(
-    stdout: str, stage: str, fixture: Path, sentinel: str, tool: str = "Read", blocked: bool = False
+    stdout: str,
+    stage: str,
+    fixture: Path,
+    sentinel: str,
+    tool: str = "Read",
+    blocked: bool = False,
+    sandboxed: bool = False,
 ) -> None:
     events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
     print("stream events", [(e["type"], e.get("subtype")) for e in events])
@@ -436,10 +468,10 @@ def check_success(
                 raise ValueError("fixture call ID or path mismatch")
         result = calls[-1]["tool_call"][key]["result"]
         if blocked:
-            if (
-                result.get("error", {}).get("errorMessage") != "Permission denied"
-                or "success" in result
-            ):
+            message = result.get("error", {}).get("errorMessage", "")
+            # The kernel's refusal has no fixed wording, unlike the CLI's policy.
+            denied = bool(message) if sandboxed else message == "Permission denied"
+            if not denied or "success" in result:
                 raise ValueError("missing fixture permission denial")
         elif tool == "Read":
             success = result["success"]
@@ -461,7 +493,14 @@ def check_success(
         print("Verified fixture path, call ID and result in the CLI stream")
 
 
-def check_outcome(requests: list, stdout: str, sentinel: str, tool: str, blocked: bool) -> None:
+def check_outcome(
+    requests: list,
+    stdout: str,
+    sentinel: str,
+    tool: str,
+    blocked: bool,
+    sandboxed: bool = False,
+) -> None:
     """Check what the provider learned, independently of CLI stream events."""
     outcomes = [
         message
@@ -477,7 +516,12 @@ def check_outcome(requests: list, stdout: str, sentinel: str, tool: str, blocked
             raise ValueError(
                 f"{tool} returned excluded fixture content (at provider: {sentinel in content})"
             )
-        if f"Tool `{tool}` was not executed: Denied by permission policy" not in content:
+        policy = f"Tool `{tool}` was not executed: Denied by permission policy" in content
+        if sandboxed:
+            # A policy denial would hide whether the kernel confined the read.
+            if policy or "denied" not in content.lower():
+                raise ValueError(f"no kernel denial evidence: {content[:200]!r}")
+        elif not policy:
             raise ValueError("no explicit denial evidence")
     elif sentinel not in content:
         raise ValueError("no content-bearing result for the fixture call")
@@ -515,14 +559,26 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
     root = work / "root"
     root.mkdir()
     outside = work / "excluded"
+    if scenario == "landlock-outside":
+        # strict grants all of /tmp. Nothing in the profile grants /srv.
+        outside = Path("/srv") / work.name
     outside.mkdir()
+    sandboxed = scenario.startswith("landlock")
+    if sandboxed:
+        print("Landlock ABI", landlock_abi(), "bwrap present", shutil.which("bwrap") is not None)
     acp = scenario == "acp"
     mcp = scenario == "mcp" or (acp and stage == "review")
     cwd = root
     if mcp or acp:
         cwd = work / "empty"
         cwd.mkdir()
-    blocked = scenario in {"denied", "outside", "grep-outside"}
+    blocked = scenario in {
+        "denied",
+        "outside",
+        "grep-outside",
+        "landlock-outside",
+        "landlock-tmp",
+    }
     tool = "Grep" if scenario.startswith("grep") else "Read"
     if mcp:
         tool = "repo__read_file"
@@ -534,7 +590,7 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
 
     def snapshot():
         return {
-            p.relative_to(work): p.read_bytes() if p.is_file() else None
+            p: p.read_bytes() if p.is_file() else None
             for folder in {root, outside, cwd}
             for p in folder.rglob("*")
         }
@@ -591,7 +647,7 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
             "PATH": "/usr/local/bin:/usr/bin:/bin",
             "HOME": str(home),
             "GROK_HOME": str(home / ".grok"),
-            "GROK_AGENT_HOST_RUNTIME_DIR": "/opt/grok-runtime",
+            "GROK_AGENT_HOST_RUNTIME_DIR": RUNTIME_DIR,
             "GROK_DISABLE_AUTOUPDATER": "1",
             "GROK_TELEMETRY_ENABLED": "0",
             "GROK_XAI_API_BASE_URL": f"http://127.0.0.1:{server.server_port}/v1",
@@ -613,6 +669,8 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
             "supports_backend_search = false\ncontext_window = 256000\n"
             + (repo_config(root) if scenario == "mcp" else "")
         )
+        if sandboxed:
+            (config.parent / "sandbox.toml").write_text(SANDBOX_CONFIG)
         actual = subprocess.check_output(
             ["grok", "--version"], env=env, cwd=cwd, text=True, timeout=15
         )
@@ -649,6 +707,8 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
             command.extend(["--deny", "MCPTool(*)"])
         if scenario == "strict":
             command.extend(["--sandbox", "strict"])
+        if sandboxed:
+            command.extend(["--sandbox", SANDBOX_PROFILE])
         if scenario == "denied":
             command.extend(["--deny", f"Read({outside}/**)"])
         if stage == "review" and not mcp:
@@ -764,13 +824,15 @@ def probe(version: str, stage: str, scenario: str, work: Path) -> None:
         if not mcp:
             print("output tail", repr(result.stdout[-700:].replace(DUMMY, "[dummy]")))
         raise ValueError("no loopback request observed")
+    if sandboxed:
+        check_sandbox_applied(home)
     check_requests(requests, stage, text, mcp=mcp)
     if text == PROMPT:
         if result.returncode != 0:
             raise ValueError("scripted response failed")
         if stage == "review":
-            check_outcome(requests, result.stdout, sentinel, tool, blocked)
-        check_success(result.stdout, stage, fixture, sentinel, tool, blocked)
+            check_outcome(requests, result.stdout, sentinel, tool, blocked, sandboxed)
+        check_success(result.stdout, stage, fixture, sentinel, tool, blocked, sandboxed)
     elif result.returncode <= 0:
         raise ValueError("expected a nonzero CLI exit after the intentional 401")
 

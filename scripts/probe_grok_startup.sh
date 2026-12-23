@@ -50,7 +50,7 @@ for stage in review critique; do
     run_case "$stage" "$scenario" || status=1
   done
 done
-for scenario in denied outside grep grep-outside; do
+for scenario in denied outside grep grep-outside landlock landlock-outside landlock-tmp; do
   run_case review "$scenario" || status=1
 done
 exit "$status"

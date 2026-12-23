@@ -429,3 +429,43 @@ def test_acp_truncated_prompt_fails_even_with_expected_tools(stage, capsys) -> N
             [request(probe.PROMPT[:150000], tools)], stage, probe.PROMPT, mcp=stage == "review"
         )
     assert "matches expected set True" in capsys.readouterr().out
+
+
+def test_landlock_profile_limits_reads_without_requiring_bubblewrap() -> None:
+    profile = tomllib.loads(probe.SANDBOX_CONFIG)["profiles"][probe.SANDBOX_PROFILE]
+    assert profile["extends"] == "strict"
+    # A deny list needs Bubblewrap. No grant may cover the excluded directories.
+    assert "deny" not in profile
+    assert profile["read_write"] == [probe.RUNTIME_DIR]
+
+
+def test_landlock_probe_requires_an_enforced_event(tmp_path) -> None:
+    log = tmp_path / ".grok/sessions/sandbox-events.jsonl"
+    with pytest.raises(ValueError, match="enforced"):
+        probe.check_sandbox_applied(tmp_path)
+    log.parent.mkdir(parents=True)
+    event = {"profile": probe.SANDBOX_PROFILE, "enforced": True}
+    for invalid in ({**event, "enforced": False}, {**event, "profile": "strict"}):
+        log.write_text(json.dumps(invalid) + "\n")
+        with pytest.raises(ValueError, match="enforced"):
+            probe.check_sandbox_applied(tmp_path)
+    log.write_text(json.dumps(event) + "\n")
+    probe.check_sandbox_applied(tmp_path)
+
+
+def test_landlock_denial_must_come_from_the_kernel() -> None:
+    def outcome(content):
+        body = {"messages": [{"role": "tool", "tool_call_id": "call_fixture", "content": content}]}
+        return [("/v1/chat/completions", "", json.dumps(body).encode())]
+
+    def check(content):
+        probe.check_outcome(outcome(content), "", "secret", "Read", True, sandboxed=True)
+
+    check("Permission denied (os error 13)")
+    for content, reason in (
+        ("secret", "excluded fixture"),
+        ("Tool `Read` was not executed: Denied by permission policy", "kernel"),
+        ("file not found", "kernel"),
+    ):
+        with pytest.raises(ValueError, match=reason):
+            check(content)
