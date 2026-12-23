@@ -171,11 +171,11 @@ Reuse a passing run on the same runtime and image pair rather than repeating it.
 
 ### Cursor model-specific check
 
-Optional; Cursor is already a supported opt-in seat. Run it when a deployment needs
-evidence for one specific Cursor model, or before adding Cursor to the default
+Optional. Needs an image that contains the Cursor CLI; images after 3.1.3 do not.
+Run it when a deployment needs evidence for one specific Cursor model, or before adding Cursor to the default
 roster.
 
-1. Resolve the exact selector with `cursor-agent --list-models` on the pinned CLI,
+1. Resolve the exact selector with `cursor-agent --list-models` on the image's CLI,
    and set it through `AI_REVIEW_CURSOR_MODEL`. `auto` is supported for ordinary
    operation but proves nothing about a particular model. Cursor has no separate
    effort variable; reasoning depth is part of the selector, such as
@@ -187,11 +187,12 @@ This proves the route, not the deny policy; see [carried gaps](#carried-coverage
 
 ### Cursor runtime probe
 
-Run it after a `cursor-agent.pin` bump, or before relying on Cursor's deny policy.
+Needs an image that contains the Cursor CLI; images after 3.1.3 do not. Run it after
+a Cursor CLI version change, or before relying on Cursor's deny policy.
 It spends a few Cursor requests. Dispatch
 [`cursor-runtime-probe.yml`](../../.github/workflows/cursor-runtime-probe.yml) from
-`main` with a published, digest-pinned reviewer image built from the pin under
-test, and approve the `candidate-canary` environment:
+`main` with a published, digest-pinned reviewer image that contains the CLI
+under test, and approve the `candidate-canary` environment:
 
 ```bash
 gh workflow run cursor-runtime-probe.yml --ref main \

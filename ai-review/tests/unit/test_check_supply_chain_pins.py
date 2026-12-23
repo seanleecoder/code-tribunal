@@ -132,7 +132,7 @@ class SupplyChainPinCheckTests(unittest.TestCase):
 
     def test_shipped_dockerfiles_pin_every_stage(self) -> None:
         reviewer = _read(pins.REVIEWER_DOCKERFILE)
-        mutated = reviewer.replace("FROM debian:trixie-slim@sha256:", "FROM debian:trixie-slim#", 1)
+        mutated = re.sub(r"(?m)^(FROM node:[^@\s]+)@sha256:", r"\1#", reviewer, count=1)
         self.assertNotEqual(mutated, reviewer)
         self.assertTrue(pins._dockerfile_issues("reviewer.Dockerfile", mutated))
 
@@ -227,21 +227,8 @@ class SupplyChainPinCheckTests(unittest.TestCase):
         package["dependencies"]["@opencode/cli"] = "^1.0.0"
         self.assertTrue(pins._npm_issues(reviewer, package))
 
-    def test_cursor_pin_rejects_placeholders_and_missing_fields(self) -> None:
-        text = _read(pins.CURSOR_AGENT_PIN)
-        self.assertEqual(pins._cursor_pin_issues(text), [])
-        values = dict(line.split("=", 1) for line in text.splitlines() if line and line[0] != "#")
-        for mutated in (
-            text.replace(values["sha256"], "0" * 64),
-            text.replace(values["sha256"], values["sha256"].upper()),
-            text.replace(values["url"], "https://example.invalid/latest.tar.gz"),
-            text.replace(f"version={values['version']}\n", ""),
-        ):
-            with self.subTest(mutated=mutated[-200:]):
-                self.assertTrue(pins._cursor_pin_issues(mutated))
-
     def test_reviewer_cli_bump_alone_passes(self) -> None:
-        """Renovate bumps a CLI with its lockfile; no .pin file changes with it."""
+        """Renovate bumps a CLI with its lockfile; no other pin changes with it."""
         package = json.loads(_read(pins.PACKAGE_JSON))
         package["dependencies"]["@opencode/cli"] = "99.0.0"
 

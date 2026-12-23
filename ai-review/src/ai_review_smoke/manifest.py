@@ -59,6 +59,5 @@ PINNED_CLIS: tuple[str, ...] = (
     "claude",
     "codex",
     "opencode",
-    "cursor-agent",
     "rg",
 )
