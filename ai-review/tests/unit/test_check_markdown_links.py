@@ -160,10 +160,10 @@ class MarkdownLinkCheckerTests(unittest.TestCase):
                             with self.assertRaises(self.checker.LinkCheckError):
                                 self.checker.check_links(lychee=executable)
 
-    def test_inventory_skips_frozen_release_notes_and_untracked_files(self) -> None:
+    def test_inventory_skips_untracked_files(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            names = ("release/1.0.0.md", "release/9.9.9.md", "archive/old.md", "docs/current.md")
+            names = ("README.md", "docs/current.md")
             for name in names:
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -173,4 +173,4 @@ class MarkdownLinkCheckerTests(unittest.TestCase):
             (root / "untracked.md").write_text("[untracked](missing.md)")
             with mock.patch.object(self.checker, "ROOT", root):
                 inventory = self.checker._inventory()
-            self.assertEqual(set(inventory), {"archive/old.md", "docs/current.md"})
+            self.assertEqual(set(inventory), {"README.md", "docs/current.md"})

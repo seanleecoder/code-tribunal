@@ -23,8 +23,7 @@ Test artifact producers and admission boundaries against the shipped JSON
 schemas, with concrete artifacts; see [module ownership](architecture.md#module-ownership).
 
 `make test` invokes pytest directly with coverage. `make docs-check` uses the
-pinned native Lychee binary to check local Markdown links and anchors. The
-historical `release/<version>.md` notes are frozen and not link-checked. GitLab
+pinned native Lychee binary to check local Markdown links and anchors. GitLab
 installation examples are validated by the pipeline-trust tests. Release tooling
 is covered by `test_check_release.py`, which builds throwaway repositories and a
 fixture signing key. IDs in the temporary-compatibility register are checked

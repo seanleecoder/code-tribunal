@@ -45,7 +45,7 @@ and the canonical-template contract tests.
 Residual risk: deployment protection settings are external state and must be
 proved per deployment. The Candidate Canary's `hostile` campaign targets a merge
 request from an **unprotected** ref with a direct include. The 3.0 release's
-retained [cutover acceptance](evidence/CONSUMER-PROJECTS.md#exact-pair-30-cutover-acceptance)
+retained [cutover acceptance](https://github.com/seanleecoder/code-tribunal/blob/v4.0.0/docs/evidence/CONSUMER-PROJECTS.md#exact-pair-30-cutover-acceptance)
 records the direct-include canary. Run `hostile` again when the trust boundary
 changes, as the [release checklist](development/release-process.md#release-pull-request-checklist)
 requires. Its assertions are listed under

@@ -16,8 +16,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN_PATH = ROOT / "ai-review/images/lychee.pin"
-# Published release notes are frozen at their tags and are not link-checked.
-FROZEN_NOTES = "release/"
 PLATFORMS = ("linux_x86_64", "darwin_aarch64", "darwin_x86_64")
 MACHINE_ALIASES = {
     "amd64": "x86_64",
@@ -119,7 +117,7 @@ def _run(command: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def _inventory() -> tuple[str, ...]:
-    """Tracked Markdown outside the frozen release notes."""
+    """Tracked Markdown present in the working tree."""
     completed = subprocess.run(
         ["git", "ls-files", "-z", "--cached", "--", "*.md"],
         cwd=ROOT,
@@ -129,9 +127,7 @@ def _inventory() -> tuple[str, ...]:
     if completed.returncode:
         raise LinkCheckError("git ls-files failed while inventorying Markdown")
     names = (relative.decode("utf-8") for relative in completed.stdout.split(b"\0") if relative)
-    return tuple(
-        name for name in names if not name.startswith(FROZEN_NOTES) and (ROOT / name).is_file()
-    )
+    return tuple(name for name in names if (ROOT / name).is_file())
 
 
 def _lychee_path(explicit: Path | None) -> Path:
