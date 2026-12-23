@@ -22,41 +22,6 @@ RUN set -eu; \
     rm -r "$nm"/@anthropic-ai/claude-code-linux-* "$nm"/@opencode/cli-linux-*; \
     rm -r "$cx/codex-resources/voice"
 
-FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS cursor-cli
-
-WORKDIR /opt/cursor-agent-src
-COPY ai-review/images/cursor-agent.pin ./cursor-agent.pin
-RUN set -eu; \
-    . ./cursor-agent.pin; \
-    test -n "$version"; test -n "$url"; test -n "$sha256"; \
-    if [ "$sha256" = "0000000000000000000000000000000000000000000000000000000000000000" ]; then \
-      echo "cursor-agent.pin must be refreshed with the artifact sha256 before building" >&2; exit 1; \
-    fi; \
-    apt-get update; apt-get install -y --no-install-recommends ca-certificates curl tar; rm -rf /var/lib/apt/lists/*; \
-    curl -fL "$url" -o cursor-agent.tar.gz; \
-    echo "$sha256  cursor-agent.tar.gz" | sha256sum -c -; \
-    mkdir -p /usr/local/cursor-agent; \
-    tar -xzf cursor-agent.tar.gz -C /usr/local/cursor-agent --strip-components=1; \
-    find /usr/local/cursor-agent -type f -name cursor-agent -exec chmod 0755 {} \; ; \
-    test -x /usr/local/cursor-agent/cursor-agent || find /usr/local/cursor-agent -maxdepth 3 -type f -perm /111 -print -quit | xargs -r -I{} ln -sf {} /usr/local/cursor-agent/cursor-agent
-
-# The verified package also carries two Node single-executable copies of the CLI
-# (~283 MB) that only macOS `worker --computer-use` re-execs for code signing. The
-# launcher runs the bundled node + index.js. Prune them only while the sole
-# reference stays in the darwin-gated signed-CLI chunk, so a pin that starts using
-# them on Linux fails here instead of at review time.
-RUN set -eu; \
-    cd /usr/local/cursor-agent; \
-    refs="$(grep -rlF -e cursor-agent-sea -e cursor-agent-worker-sea \
-      --exclude=cursor-agent-sea --exclude=cursor-agent-worker-sea . || true)"; \
-    set -- $refs; \
-    if [ "$#" -ne 1 ] \
-      || ! grep -qF 'exports.modules={"./src/commands/worker-signed-cli.ts"' "$1" \
-      || ! grep -qF '"darwin"!==' "$1"; then \
-      echo "cursor-agent SEA referenced outside the darwin signed-CLI chunk: $refs" >&2; exit 1; \
-    fi; \
-    rm cursor-agent-sea cursor-agent-worker-sea
-
 FROM ${AI_REVIEW_BASE_IMAGE}
 
 ARG CLAUDE_NPM_PACKAGE=@anthropic-ai/claude-code
@@ -64,13 +29,9 @@ ARG CODEX_NPM_PACKAGE=@openai/codex
 ARG OPENCODE_NPM_PACKAGE=@opencode/cli
 ARG CODEX_VENDOR
 
-# No Node runtime ships: claude and opencode are native executables, codex is
-# launched natively below, and cursor-agent runs its own bundled node.
+# No Node runtime ships: claude and opencode are native executables and codex is
+# launched natively below.
 COPY --from=reviewer-clis /opt/ai-review/reviewer-clis/node_modules /usr/local/lib/node_modules
-COPY --from=cursor-cli /usr/local/cursor-agent /usr/local/cursor-agent
-
-RUN ln -sf /usr/local/cursor-agent/cursor-agent /usr/local/bin/cursor-agent \
-    && if [ ! -e /usr/local/bin/agent ]; then ln -sf /usr/local/cursor-agent/cursor-agent /usr/local/bin/agent; fi
 
 # Link each CLI's declared npm bin, refusing any target that is not a native ELF
 # executable: with no node in the image, a JS entry point would be a broken CLI.
@@ -111,7 +72,10 @@ RUN set -eu; \
       'export CODEX_MANAGED_BY_NPM CODEX_MANAGED_PACKAGE_ROOT' \
       "exec $entry \"\$@\"" > /usr/local/bin/codex; \
     chmod 0755 /usr/local/bin/codex; \
-    if command -v node >/dev/null; then echo "reviewer image must not ship node" >&2; exit 1; fi
+    if command -v node >/dev/null; then echo "reviewer image must not ship node" >&2; exit 1; fi; \
+    if command -v cursor-agent >/dev/null || [ -e /usr/local/cursor-agent ]; then \
+      echo "reviewer image must not ship the Cursor CLI" >&2; exit 1; \
+    fi
 
 # Build-time probes share one RUN so a single pair of tmpfs mounts keeps the CLIs'
 # first-run state (install IDs, configs, logs, caches) out of every image layer.
@@ -122,10 +86,6 @@ RUN --mount=type=tmpfs,target=/root --mount=type=tmpfs,target=/tmp set -eu; \
     if [ -d /etc/opencode ] && [ -n "$(find /etc/opencode -mindepth 1 -print -quit)" ]; then \
       echo "reviewer image must not carry ambient OpenCode system configuration" >&2; exit 1; \
     fi; \
-    cursor-agent --version; \
-    # The adapter's read-only boundary depends on this pinned CLI surface. Fail the
-    # image build if a future pin drops or renames native ask mode.
-    cursor-agent --help | grep -F -- '--mode <mode>'; \
     # The OpenCode adapter uses the loopback server API and a static session title to
     # prevent a separate title-inference model call. Keep the pinned server surface
     # fail-closed if any required serve flag changes.

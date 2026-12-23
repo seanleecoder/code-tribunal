@@ -7,6 +7,13 @@ versioning.
 
 ## [Unreleased]
 
+### Removed
+
+- The reviewer image no longer contains the Cursor CLI, which is proprietary and
+  has no confirmed redistribution licence. The Cursor seat is paused: selecting it fails
+  that seat. Remove `cursor` from `AI_REVIEW_REVIEWERS` before upgrading; at least
+  three seats must stay enabled.
+
 ## [3.1.3] - 2026-12-22
 
 ### Changed

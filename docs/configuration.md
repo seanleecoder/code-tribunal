@@ -40,7 +40,7 @@ Every reviewer is a peer, so any of them may sit out. Select the panel with a
 single roster variable:
 
 ```
-AI_REVIEW_REVIEWERS=claude,codex,cursor
+AI_REVIEW_REVIEWERS=claude,codex,opencode
 ```
 
 The seats named are enabled and every other configured seat is disabled. A seat
@@ -80,6 +80,11 @@ snapshot content it reads reach Cursor rather than OpenRouter (the
 [egress exception](../ai-review/images/SUPPLY_CHAIN.md#cursor-cli-egress-exception)).
 Enable it only if you deliberately accept that path; `AI_REVIEW_CURSOR_MODEL`
 selects its model.
+
+**Cursor is paused.** Reviewer images after 3.1.3 do not contain the Cursor CLI, so
+a selected Cursor seat fails and the panel degrades. Use
+`claude,codex,opencode` with those images; see the
+[decision](improvement-specs/README.md#cursor-image-decision-2026-12-23).
 
 Prepare captures the roster in the effective-config digest. Set it at
 repository/project or group scope so prepare receives it. Later job environments
@@ -174,8 +179,7 @@ below. Gemini 4 Hydrogen uses the existing OpenCode → OpenRouter route and
 For more review quality, raise Claude Sonnet 5.5 to `xhigh` or `max` or GPT-6.1
 Sol to `xhigh`, or choose a higher-effort Cursor variant such as `grok-4.7-xhigh`.
 Cursor selectors change between CLI releases: resolve the exact one with
-`cursor-agent --list-models` on the
-[pinned CLI](../ai-review/images/cursor-agent.pin), as the
+`cursor-agent --list-models` on the CLI in the image, as the
 [Cursor model-specific check](evidence/RUNBOOK.md#cursor-model-specific-check)
 describes.
 Cursor has no separate Code Tribunal effort variable;
@@ -432,9 +436,7 @@ surface.
 | `AI_REVIEW_OPENCODE_NPM_PACKAGE` | Pinned OpenCode package name during image build. |
 | `AI_REVIEW_ROOT_DIR` | Internal shell path to the implementation root. |
 
-Cursor Agent has no package-name variable: the image installs the tarball pinned,
-with its SHA-256, in
-[`ai-review/images/cursor-agent.pin`](../ai-review/images/cursor-agent.pin).
+Cursor Agent has no package-name variable because the image does not install it.
 
 ## Stage visibility and integrity
 
