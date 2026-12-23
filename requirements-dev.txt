@@ -2,16 +2,16 @@
 
 # Container runtime dependencies
 jsonschema==4.26.0
-PyYAML==6.0.4
+PyYAML==6.0.5
 requests==2.34.2
 
 # Contributor quality tooling
-mypy==2.4.1
+mypy==2.5.0
 pytest==9.2.0
 pytest-cov==7.1.0
 # Android uses the same pinned static tool via scripts/install_termux_ruff.py.
-ruff==0.17.7; sys_platform != "android"
-types-PyYAML==6.0.12.20261206
+ruff==0.17.8; sys_platform != "android"
+types-PyYAML==6.0.12.20261223
 types-requests==2.33.0.20261030
 # PyPI has no Android wheel and the sdist needs a Rust toolchain. On Android, put
 # the binary from zizmor's static musllinux wheel on PATH instead.

@@ -1,61 +1,27 @@
-ARG AI_REVIEW_BASE_IMAGE=python:3.15.3-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+ARG AI_REVIEW_BASE_IMAGE=python:3.15.3-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 # Codex's native package directory, shared by the builder prune and the final-stage shim.
 ARG CODEX_VENDOR=@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl
-FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS reviewer-clis
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS reviewer-clis
 ARG CODEX_VENDOR
 
 WORKDIR /opt/ai-review/reviewer-clis
 COPY ai-review/images/package.json ai-review/images/package-lock.json ./
 
-# Install and prune in one layer: pruning in a later layer makes the final COPY
-# materialise the postinstall hardlinks (claude.exe, opencode.exe) as second copies.
-# After postinstall both are self-contained native binaries, so the platform packages
-# they were linked from, and OpenCode's second x64 variant, are redundant. Codex's
-# voice runtime is unused. Keep its code-mode host: model metadata can require
+# Claude Code is proprietary, so nothing is removed from its packages.
+# After postinstall opencode.exe is a self-contained native binary, so the platform
+# package it was linked from, and OpenCode's second x64 variant, are redundant.
+# Codex's voice runtime is unused, and so is its bundled bubblewrap: the reviewer has
+# no shell tool to sandbox. Keep its code-mode host: model metadata can require
 # code mode even when `features list` reports code_mode=false. The image's real
 # tool-call probe, rather than a feature flag or --version, verifies this path.
+# A change here must be stated in licenses/THIRD_PARTY_NOTICES.md.
 RUN set -eu; \
     npm ci --omit=dev; \
     npm cache clean --force; \
     nm=node_modules; \
     cx="$nm/$CODEX_VENDOR"; \
-    rm -r "$nm"/@anthropic-ai/claude-code-linux-* "$nm"/@opencode/cli-linux-*; \
-    rm -r "$cx/codex-resources/voice"
-
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS cursor-cli
-
-WORKDIR /opt/cursor-agent-src
-COPY ai-review/images/cursor-agent.pin ./cursor-agent.pin
-RUN set -eu; \
-    . ./cursor-agent.pin; \
-    test -n "$version"; test -n "$url"; test -n "$sha256"; \
-    if [ "$sha256" = "0000000000000000000000000000000000000000000000000000000000000000" ]; then \
-      echo "cursor-agent.pin must be refreshed with the artifact sha256 before building" >&2; exit 1; \
-    fi; \
-    apt-get update; apt-get install -y --no-install-recommends ca-certificates curl tar; rm -rf /var/lib/apt/lists/*; \
-    curl -fL "$url" -o cursor-agent.tar.gz; \
-    echo "$sha256  cursor-agent.tar.gz" | sha256sum -c -; \
-    mkdir -p /usr/local/cursor-agent; \
-    tar -xzf cursor-agent.tar.gz -C /usr/local/cursor-agent --strip-components=1; \
-    find /usr/local/cursor-agent -type f -name cursor-agent -exec chmod 0755 {} \; ; \
-    test -x /usr/local/cursor-agent/cursor-agent || find /usr/local/cursor-agent -maxdepth 3 -type f -perm /111 -print -quit | xargs -r -I{} ln -sf {} /usr/local/cursor-agent/cursor-agent
-
-# The verified package also carries two Node single-executable copies of the CLI
-# (~283 MB) that only macOS `worker --computer-use` re-execs for code signing. The
-# launcher runs the bundled node + index.js. Prune them only while the sole
-# reference stays in the darwin-gated signed-CLI chunk, so a pin that starts using
-# them on Linux fails here instead of at review time.
-RUN set -eu; \
-    cd /usr/local/cursor-agent; \
-    refs="$(grep -rlF -e cursor-agent-sea -e cursor-agent-worker-sea \
-      --exclude=cursor-agent-sea --exclude=cursor-agent-worker-sea . || true)"; \
-    set -- $refs; \
-    if [ "$#" -ne 1 ] \
-      || ! grep -qF 'exports.modules={"./src/commands/worker-signed-cli.ts"' "$1" \
-      || ! grep -qF '"darwin"!==' "$1"; then \
-      echo "cursor-agent SEA referenced outside the darwin signed-CLI chunk: $refs" >&2; exit 1; \
-    fi; \
-    rm cursor-agent-sea cursor-agent-worker-sea
+    rm -r "$nm"/@opencode/cli-linux-*; \
+    rm -r "$cx/codex-resources/voice" "$cx/codex-resources/bwrap"
 
 FROM ${AI_REVIEW_BASE_IMAGE}
 
@@ -64,20 +30,24 @@ ARG CODEX_NPM_PACKAGE=@openai/codex
 ARG OPENCODE_NPM_PACKAGE=@opencode/cli
 ARG CODEX_VENDOR
 
-# No Node runtime ships: claude and opencode are native executables, codex is
-# launched natively below, and cursor-agent runs its own bundled node.
-COPY --from=reviewer-clis /opt/ai-review/reviewer-clis/node_modules /usr/local/lib/node_modules
-COPY --from=cursor-cli /usr/local/cursor-agent /usr/local/cursor-agent
+# Licence texts and notices for the third-party software installed below.
+COPY ai-review/images/licenses /opt/ai-review/licenses
 
-RUN ln -sf /usr/local/cursor-agent/cursor-agent /usr/local/bin/cursor-agent \
-    && if [ ! -e /usr/local/bin/agent ]; then ln -sf /usr/local/cursor-agent/cursor-agent /usr/local/bin/agent; fi
-
+# No Node runtime ships: claude and opencode are native executables and codex is
+# launched natively below.
+#
+# Copy with `cp -a`, not COPY: Claude's postinstall hard-links claude.exe to the binary
+# in its platform package, and COPY would write that 326 MB file twice.
+#
 # Link each CLI's declared npm bin, refusing any target that is not a native ELF
 # executable: with no node in the image, a JS entry point would be a broken CLI.
 # Codex's declared bin is the codex.js launcher, so it becomes an exec shim that sets
 # the environment codex.js sets and runs the entrypoint codex-package.json declares.
-RUN set -eu; \
+RUN --mount=type=bind,from=reviewer-clis,source=/opt/ai-review/reviewer-clis/node_modules,target=/tmp/reviewer-clis \
+    set -eu; \
     nm=/usr/local/lib/node_modules; \
+    mkdir -p "$nm"; \
+    cp -a /tmp/reviewer-clis/. "$nm/"; \
     json_get() { python3 -c 'import functools, json, sys; print(functools.reduce(lambda v, k: v[k], sys.argv[2:], json.load(open(sys.argv[1], encoding="utf-8"))))' "$@"; }; \
     require_elf() { test "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" = 7f454c46 \
       || { echo "$1 is not a native executable" >&2; exit 1; }; }; \
@@ -111,7 +81,10 @@ RUN set -eu; \
       'export CODEX_MANAGED_BY_NPM CODEX_MANAGED_PACKAGE_ROOT' \
       "exec $entry \"\$@\"" > /usr/local/bin/codex; \
     chmod 0755 /usr/local/bin/codex; \
-    if command -v node >/dev/null; then echo "reviewer image must not ship node" >&2; exit 1; fi
+    if command -v node >/dev/null; then echo "reviewer image must not ship node" >&2; exit 1; fi; \
+    if command -v cursor-agent >/dev/null || [ -e /usr/local/cursor-agent ]; then \
+      echo "reviewer image must not ship the Cursor CLI" >&2; exit 1; \
+    fi
 
 # Build-time probes share one RUN so a single pair of tmpfs mounts keeps the CLIs'
 # first-run state (install IDs, configs, logs, caches) out of every image layer.
@@ -122,10 +95,6 @@ RUN --mount=type=tmpfs,target=/root --mount=type=tmpfs,target=/tmp set -eu; \
     if [ -d /etc/opencode ] && [ -n "$(find /etc/opencode -mindepth 1 -print -quit)" ]; then \
       echo "reviewer image must not carry ambient OpenCode system configuration" >&2; exit 1; \
     fi; \
-    cursor-agent --version; \
-    # The adapter's read-only boundary depends on this pinned CLI surface. Fail the
-    # image build if a future pin drops or renames native ask mode.
-    cursor-agent --help | grep -F -- '--mode <mode>'; \
     # The OpenCode adapter uses the loopback server API and a static session title to
     # prevent a separate title-inference model call. Keep the pinned server surface
     # fail-closed if any required serve flag changes.

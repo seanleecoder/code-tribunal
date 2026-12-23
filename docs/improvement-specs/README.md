@@ -11,7 +11,7 @@ rather than archived. `git log` holds them, and a completed spec describes work
 already visible in the code, tests, and [`CHANGELOG.md`](../../CHANGELOG.md).
 Read those for current behavior.
 
-Last reviewed against main at `645ba6f` on 2026-12-12. Decisions about shipped
+Last reviewed against main at `140193e` on 2026-12-23. Decisions about shipped
 work were pruned from this page on 2026-11-15; the previous revision in git
 history holds the full 2026-10-13 to 2026-10-26 log and the completed release
 sequence.
@@ -65,15 +65,21 @@ unanchored advisories and review-scope exclusions. They are not on the roadmap.
 |---|---|---|
 | Enforce `hostile` at publication | Keep checklist-only | ADR-0004 decision 2 stands: `check_release.py` requires only `panel` and `lifecycle`, and the release review checks `hostile` when its trigger paths changed. Changing this needs an ADR-0004 amendment. |
 | Deferred output-format calls | Close two as overtaken | Claude keeps stream-json and OpenCode stays text-answer; see the [simplification audit](simplification-audit/README.md). Structured-only Codex stays deferred. |
-| Cursor investment | Pin refresh plus scoped evidence | After the next `cursor-agent.pin` refresh: drop `--sandbox disabled` if the nested-container sandbox works, otherwise one deny-policy probe; a structured codec and canary witness only if the pinned CLI reports correlatable tool outcomes. Cursor stays opt-in. |
+| Cursor investment | Paused with the seat (2026-12-23) | If a Cursor CLI returns: drop `--sandbox disabled` if the nested-container sandbox works, otherwise one deny-policy probe; a structured codec and canary witness only if the pinned CLI reports correlatable tool outcomes. Cursor stays opt-in. |
 | Self-review Cursor model | Keep `grok-4.7-high-fast` | This repository's self-review runs are not evidence for the documented Value/Balance `grok-4.7-medium` route. |
 
 ## Post-3.1.2 decisions (2026-12-12)
 
 | Question | Decision | Consequence |
 |---|---|---|
-| Cursor Agent 2026.12.10-bbb5732 | Defer | The package names the macOS-only SEA binaries from two bundles, so the image's single-chunk pruning guard fails. Leave the guard unchanged and keep 2026.11.22-e9042b2. |
 | Cursor sandbox and deny probe | Keep `--sandbox disabled`; the gap stays open | Probe [run 48988883449](https://github.com/seanleecoder/code-tribunal/actions/runs/48988883449) was inconclusive: a clean filesystem, unwitnessed refusals, and a sandbox that did not start. Cursor stays opt-in. |
+
+## Cursor image decision (2026-12-23)
+
+| Question | Decision | Consequence |
+|---|---|---|
+| Cursor CLI in the public reviewer image | Remove it and pause the seat | The CLI is proprietary and has no confirmed redistribution licence. The seat stays registered, but prepare rejects a panel that selects it and the canary runs the other three ([ADR-0003](../decisions/0003-product-invariants-and-complexity-envelope.md#amendment-2026-12-23-cursor-seat-paused), COMPAT-015). The next release is a major version because it breaks deployments that select Cursor. |
+| Replacement | Wait for Grok Build to qualify | [PR #358](https://github.com/seanleecoder/code-tribunal/pull/358) holds the conditions. Review the pause on 2027-03-31: retire the seat, or fetch a pinned CLI at job time. |
 
 ## Repository-tool health decisions (2026-11-26)
 

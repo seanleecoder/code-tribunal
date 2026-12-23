@@ -707,7 +707,6 @@ class GitLabCiTemplateTests(unittest.TestCase):
         self.assertIn("claude --version", text)
         self.assertIn("codex --version", text)
         self.assertIn("opencode --version", text)
-        self.assertIn("cursor-agent --help | grep -F -- '--mode <mode>'", text)
         self.assertIn('serve_help="$(opencode serve --help 2>&1)"', text)
         self.assertIn("""printf '%s\\n' "$serve_help" | grep -F -- '--stdio'""", text)
         self.assertIn("""printf '%s\\n' "$serve_help" | grep -F -- '--hostname'""", text)
@@ -722,6 +721,15 @@ class GitLabCiTemplateTests(unittest.TestCase):
         self.assertIn('"$resolved" --version', text)
         self.assertNotIn("opencode --pure run --help 2>&1 | grep -F -- '--title'", text)
 
+    def test_reviewer_image_does_not_ship_the_cursor_cli(self) -> None:
+        text = _REVIEWER_DOCKERFILE.read_text(encoding="utf-8")
+
+        self.assertNotIn("downloads.cursor.com", text)
+        self.assertNotRegex(text, r"(?m)^COPY .*cursor")
+        self.assertIn(
+            "if command -v cursor-agent >/dev/null || [ -e /usr/local/cursor-agent ]; then", text
+        )
+
     def test_templates_do_not_reference_antigravity_or_agy(self) -> None:
         text = "\n".join(
             [
@@ -735,7 +743,6 @@ class GitLabCiTemplateTests(unittest.TestCase):
         self.assertNotIn("antigravity", text)
         self.assertNotRegex(text, r"\bagy\b")
         self.assertIn("opencode --version", text)
-        self.assertIn("cursor-agent --version", text)
 
     def test_secret_bearing_jobs_use_trusted_image_code_and_config(self) -> None:
         text = _CI_TEMPLATE.read_text(encoding="utf-8")

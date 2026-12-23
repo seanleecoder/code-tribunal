@@ -161,12 +161,13 @@ class PackagedSmokeLoaderTests(unittest.TestCase):
     def test_pinned_cli_manifest_covers_every_cli_the_reviewer_image_installs(self) -> None:
         """The reviewer preflight's version checks, moved out of workflow shell.
 
-        The previous inline loop named three CLIs and silently omitted cursor-agent
-        and the pinned ripgrep, both of which the adapters resolve at review time.
+        The previous inline loop named three CLIs and silently omitted the
+        pinned ripgrep, which the adapters resolve at review time. The Cursor CLI is
+        absent because the image does not ship it.
         """
         self.assertEqual(
             set(smoke_manifest.PINNED_CLIS),
-            {"claude", "codex", "opencode", "cursor-agent", "rg"},
+            {"claude", "codex", "opencode", "rg"},
         )
 
 

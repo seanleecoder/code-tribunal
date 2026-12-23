@@ -19,7 +19,7 @@ from unittest import mock
 
 import yaml
 from ai_review.canary_repo_read import WITNESS_DIR, WITNESSED_REVIEWERS, witness_path
-from ai_review.reviewers import REVIEWERS
+from ai_review.reviewers import ACTIVE_REVIEWERS, REVIEWERS
 
 from tests.support.canary_fixture import DEMO_ACCESS_SOURCE
 from tests.support.repository_script import load_repository_script
@@ -194,7 +194,7 @@ class CandidateCanaryWorkflowTests(unittest.TestCase):
         environment = common.canary_stage_environment()
         self.assertIn("AI_REVIEW_LOCAL_MOCK=0", environment)
         for reviewer, definition in REVIEWERS.items():
-            self.assertIn(reviewer, common.reviewer_ids())
+            self.assertEqual(reviewer in common.reviewer_ids(), not definition.paused)
             effort = f"AI_REVIEW_{reviewer.upper()}_EFFORT"
             self.assertEqual(f"-u {effort}" in environment, definition.supports_effort)
 
@@ -312,8 +312,8 @@ class CandidateCanaryValidationTests(unittest.TestCase):
         if name == "consensus.json":
             return {
                 "panel_status": "full",
-                "successful_reviewers": list(REVIEWERS),
-                "resolution_eligible_reviewers": list(REVIEWERS),
+                "successful_reviewers": list(ACTIVE_REVIEWERS),
+                "resolution_eligible_reviewers": list(ACTIVE_REVIEWERS),
             }
         if name == "post_result.json":
             return {
@@ -347,12 +347,11 @@ class CandidateCanaryValidationTests(unittest.TestCase):
 
     def test_success_requires_and_summarizes_every_stage_without_model_bodies(self) -> None:
         summary = self._validate()
-        self.assertEqual(set(summary["seats"]), set(REVIEWERS))
+        self.assertEqual(set(summary["seats"]), set(ACTIVE_REVIEWERS))
         self.assertEqual(summary["posting"]["posted_thread_count"], 1)
         self.assertEqual(summary["cleanup"], "success")
         for reviewer in WITNESSED_REVIEWERS:
             self.assertIs(summary["seats"][reviewer]["review"]["repository_read"], True)
-        self.assertEqual(summary["seats"]["cursor"]["review"]["repository_read"], "unverified")
         self.assertNotIn("redacted-by-summary", repr(summary))
         self.assertNotIn("model finding visible in the diff", repr(summary))
 
@@ -407,7 +406,7 @@ class CandidateCanaryValidationTests(unittest.TestCase):
     def test_failed_or_ineligible_seat_fails_closed(self) -> None:
         def failed(path: Path, schema: str):
             value = self._artifact(path, schema)
-            if path.name == "cursor.json" and path.parent.name == "findings":
+            if path.name == "opencode.json" and path.parent.name == "findings":
                 value.update(raw_finding_count=1, dropped_finding_count=1)
             return value
 
@@ -420,7 +419,7 @@ class CandidateCanaryValidationTests(unittest.TestCase):
             mock.patch.object(self.validator, "_load", side_effect=failed),
             self.assertRaisesRegex(
                 self.validator.CanaryValidationError,
-                "cursor finding batch is not resolution-eligible",
+                "opencode finding batch is not resolution-eligible",
             ),
         ):
             self.validator.validate_run(

@@ -76,19 +76,17 @@ Give both tokens an expiry of at most one year and rotate them before it lapses;
 an expired token fails the campaign at its first demo call.
 
 Provider credentials stay in the consumers, not in the orchestrator; both demo
-consumers must provide `OPENROUTER_API_KEY` and `CURSOR_API_KEY` to their trusted review templates.
-The GitHub demo must also define the repository variable `AI_REVIEW_REVIEWERS`
-with a roster that includes `cursor`; the canonical workflow consults that
-trusted variable before exposing `CURSOR_API_KEY` to the Cursor seat. GitLab has
-no equivalent credential gate.
+consumers must provide `OPENROUTER_API_KEY` to their trusted review templates.
+Their `AI_REVIEW_REVIEWERS` must not name a paused seat, currently `cursor`:
+prepare rejects it. `make demo-preflight` checks both.
 
 One dispatch runs exactly one GitHub and one GitLab campaign, and each campaign
 executes the review panel once. On GitHub that is the run its pull request
 starts; the canary's reusable-workflow copy ignores the demo's `AI_REVIEW_MANUAL`. Each
 campaign enables
-Claude, Codex, OpenCode, and Cursor with shipped default effort, one review and
-one critique per seat. A pass requires all eight stage results on each platform,
-four resolution-eligible review seats, a full panel, a successfully posted
+every seat that is not paused (Claude, Codex, and OpenCode) with shipped default
+effort, one review and one critique per seat. A pass requires all six stage results
+on each platform, three resolution-eligible review seats, a full panel, a successfully posted
 thread, and successful cleanup. Only redacted summaries are retained; model
 bodies and credentials are never uploaded by the orchestration workflow. The
 demo PR and MR are closed and temporary branches removed after diagnostics are
@@ -96,7 +94,7 @@ collected; their closed discussions and external run URLs remain available.
 
 The `campaigns` input selects what runs. It defaults to `panel,lifecycle,hostile`:
 
-- `panel`: the real four-seat review and critique above. It spends tokens.
+- `panel`: the real three-seat review and critique above. It spends tokens.
 - `lifecycle`: a zero-token mock Chain B on each platform, on its own temporary
   branch.
   - The canary installs the small caller and a candidate-pinned reusable workflow.

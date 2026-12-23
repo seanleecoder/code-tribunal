@@ -7,6 +7,93 @@ versioning.
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-23
+
+### Removed
+
+- The reviewer image no longer contains the Cursor CLI, which is proprietary and
+  has no confirmed redistribution licence. **Breaking:** the Cursor seat is paused,
+  and prepare fails when a panel selects it. Before upgrading, remove `cursor` from
+  `AI_REVIEW_REVIEWERS` and from any custom YAML that enables it; at least three
+  seats must stay enabled.
+- The reviewer image no longer contains the bubblewrap binary bundled with Codex.
+  The Codex reviewer has no shell tool, so nothing used it.
+
+### Added
+
+- The reviewer image ships licence texts and third-party notices for Claude Code,
+  Codex, ripgrep and OpenCode in `/opt/ai-review/licenses`. Both images ship Code
+  Tribunal's own licence as `/opt/ai-review/LICENSE`.
+
+### Changed
+
+- Upgrade Claude Code to 2.1.357, Codex to 0.180.0 and OpenCode to 2.6.7.
+- Refresh the Python 3.15.3-slim-trixie base digest.
+- The reviewer image keeps Claude Code's npm packages exactly as installed. It
+  previously removed the platform package that holds the same binary.
+- The Candidate Canary and `make demo-preflight` use every seat that is not paused:
+  Claude, Codex and OpenCode. They no longer need `CURSOR_API_KEY`. The
+  `hostile` campaign still checks that a retained key is withheld.
+- `make demo-preflight` requires every stored GitLab credential, including a retained
+  `CURSOR_API_KEY`, to be protected and masked at every environment scope. It
+  previously checked only the `*` scope.
+
+### Upgrade
+
+First remove `cursor` from `AI_REVIEW_REVIEWERS` and from any custom YAML that
+enables it, and keep at least three seats. `CURSOR_API_KEY` is no longer used and
+may be deleted; on GitLab, a retained key must stay protected and masked.
+
+Then take the base image, reviewer image and canonical template together: GitHub
+callers re-pin the reusable workflow to the release commit, and GitLab
+deployments copy `ai-review/ci/review.gitlab-ci.yml` from `v4.0.0` unchanged.
+Review state needs no migration from 3.x. A deployment that needs Cursor can stay
+on 3.1.3.
+
+### Known limitations
+
+The [third-party notices](ai-review/images/licenses/THIRD_PARTY_NOTICES.md) are not
+complete: several components embedded in Bun have no individual notice, and the
+smaller Rust and JavaScript libraries inside the CLIs are not listed. Claude Code
+is proprietary and ships unmodified under Anthropic's own terms.
+
+GitLab source snapshots are live-tested only on detached merge request pipelines.
+This release's canary is panel, lifecycle and hostile. The other
+[carried live-coverage gaps](docs/evidence/RUNBOOK.md#carried-coverage-gaps)
+remain, including fork-based platform checks.
+
+## [3.1.3] - 2026-12-22
+
+### Changed
+
+- Upgrade Claude Code to 2.1.354, Codex to 0.179.0 and OpenCode to 2.6.6.
+- Codex 0.178.0 and later report code-mode execution as `tool_call` items. The
+  Codex stream reader now accepts `exec` and `wait` calls and checks their
+  lifecycle. They never count as repository reads: only the repository tool
+  server's own results do. Unknown tools, reused item IDs and shell commands are
+  still rejected.
+- Refresh the Python 3.15.3-slim-trixie and Debian trixie-slim base digests, and
+  upgrade the Node builder to 26.15.1, PyYAML to 6.0.5 and urllib3 to 2.8.1.
+  Contributor mypy is 2.5.0, Ruff is 0.17.8 and types-PyYAML is
+  6.0.12.20261220.
+
+### Upgrade
+
+Take the base image, reviewer image and canonical template together: GitHub
+callers re-pin the reusable workflow to the release commit, and GitLab
+deployments copy `ai-review/ci/review.gitlab-ci.yml` from `v3.1.3` unchanged.
+No configuration or state change is needed from 3.1.2.
+
+### Known limitations
+
+Cursor's repository reads remain `unverified`, and its deny policy is still
+unwitnessed at runtime. Cursor Agent stays at 2026.11.22-e9042b2, outside the
+default roster and with `--sandbox disabled`; it was not probed again for this
+release. GitLab source snapshots are live-tested only on detached merge request
+pipelines. This release's canary is panel and lifecycle. The other
+[carried live-coverage gaps](docs/evidence/RUNBOOK.md#carried-coverage-gaps)
+remain, including fork-based platform checks.
+
 ## [3.1.2] - 2026-12-12
 
 ### Changed

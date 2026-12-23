@@ -132,7 +132,7 @@ In **Settings → CI/CD → Variables**, configure:
 |---|---:|---:|---:|---|
 | `OPENROUTER_API_KEY` | yes | yes | yes | Reviewer provider calls |
 | `GITLAB_TOKEN` | yes | yes | yes | Prepare, discussions, state, and commands |
-| `CURSOR_API_KEY` | yes | yes | only when Cursor is selected | Peer reviewer seat; required only when `AI_REVIEW_REVIEWERS` names `cursor` |
+| `CURSOR_API_KEY` | yes | yes | only when Cursor is selected | Peer reviewer seat; required only when `AI_REVIEW_REVIEWERS` names `cursor`. Cursor is [paused](../configuration.md#choosing-the-panel) in images after 3.1.3 |
 | `AI_REVIEW_REVIEWERS` | no | yes | optional | Comma-separated panel of at least three seats; defaults to Claude, Codex, and OpenCode |
 
 For automatic MR reviews, enable **Allow merge request pipelines to access
@@ -150,8 +150,8 @@ GitLab variable precedence can override the template's
 `AI_REVIEW_ALLOW_LOCAL_MOCK` on the project. State-load failures always stop
 prepare.
 
-Cursor is off by default; see
-[choosing the panel](../configuration.md#choosing-the-panel) before enabling it.
+Cursor is off by default and paused: selecting it with an image after 3.1.3 fails
+prepare. See [choosing the panel](../configuration.md#choosing-the-panel).
 Project and group variables reach every job, so on GitLab `CURSOR_API_KEY` is
 kept from the other seats only by the adapter environment
 ([credentials](../configuration.md#credentials)).

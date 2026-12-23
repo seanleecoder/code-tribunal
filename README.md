@@ -21,9 +21,9 @@ source is internal container implementation, not a supported Python package or A
 - GitLab merge-request pipelines through a direct protected include.
 - GitHub reusable pull-request workflows for same-repository branches.
   External-fork reviews are skipped because provider secrets are deliberately withheld.
-- Claude, Codex, OpenCode, and Cursor reviewers through the shipped adapters.
-  All four are peer seats; `AI_REVIEW_REVIEWERS` selects which three or four of
-  them form the panel, and the rest sit out. Fewer than three enabled seats is
+- Claude, Codex, OpenCode, and Cursor (paused) reviewers through the shipped adapters.
+  All are peer seats; `AI_REVIEW_REVIEWERS` selects which of the active ones form
+  the panel, and the rest sit out. Fewer than three enabled seats is
   rejected.
 - Deterministic consensus, persistent finding state, inline and summary
   posting, and human disposition commands.
@@ -41,8 +41,8 @@ source is internal container implementation, not a supported Python package or A
 - Code Tribunal does not decide whether a change may merge. A repository may
   independently require conversation resolution or successful CI; that is
   repository policy, not review policy.
-- Cursor is a supported peer reviewer seat, **off in the shipped default roster**
-  because its backend is a second egress destination; see
+- The Cursor seat is **paused**: reviewer images after 3.1.3 do not contain its CLI,
+  and selecting it fails prepare. It is off in the shipped default roster; see
   [choosing the panel](docs/configuration.md#choosing-the-panel).
 - The trusted image pin is **not enforced inside the pipeline**: a consumer CI
   config can substitute the reviewer images. Containment relies on protected
@@ -122,4 +122,7 @@ the private reporting process in [SECURITY.md](SECURITY.md).
 
 ## License
 
-Code Tribunal is licensed under the terms in [LICENSE](LICENSE).
+Code Tribunal is licensed under the terms in [LICENSE](LICENSE). That licence does
+not cover the third-party CLIs in the reviewer image. Claude Code is proprietary and
+subject to Anthropic's terms; Codex, OpenCode and ripgrep are open source under their
+own licences. See the [third-party notices](ai-review/images/licenses/THIRD_PARTY_NOTICES.md).

@@ -130,9 +130,9 @@ search does not count. Each seat writes `canary/<reviewer>-repo-read.json`, and
 each collector accepts only the matching review job's own file. The panel
 validator checks every witness against the seat, run, effective configuration,
 platform, fixture and reviewer image. The panel summary identifies each tested
-model and reports `repository_read: true` for the three seats. Cursor's text
-output carries no tool telemetry, so its read coverage is reported as
-`unverified`.
+model and reports `repository_read: true` for the three seats. The paused Cursor
+seat is not in the panel. The lifecycle campaign accepts its artifact only as
+`skipped`.
 Build the candidate images from a source revision that includes the runner's
 canary capture. Ordinary reviews may complete with no findings or tool calls.
 The separate lifecycle campaign exercises live inline anchoring on a modified

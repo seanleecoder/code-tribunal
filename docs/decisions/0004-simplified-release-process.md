@@ -1,6 +1,6 @@
 # ADR-0004 — Simplified release process and installation direction
 
-- **Status:** Accepted on 2026-10-18. Decision 9 amended on 2026-10-18 and 2026-12-12.
+- **Status:** Accepted on 2026-10-18. Decision 9 amended on 2026-10-18, 2026-12-12 and 2026-12-23.
 - **Date:** 2026-10-14
 - **Decision:** Simplification audit S01, with N01 (supply-chain pins) and N03 (GitHub
   installation)
@@ -193,9 +193,13 @@ are not re-described.
 > search behavior for both reviewers. The image build verifies the shared
 > link and the offline preflight exercises real searches through both clients.
 
+> **Amendment (2026-12-23) — no Cursor pin.** The reviewer image no longer ships
+> the Cursor CLI, so its manual pin, the pin check and the Debian builder stage
+> that unpacked it are deleted. Lychee keeps the only manual pin.
+
 - **Updates:** Renovate replaces the manual seven-step pin refresh. It covers npm
   lockfiles, Dockerfile digests including `ARG` defaults, action SHAs and pip
-  constraints. Cursor and Lychee retain manual pins.
+  constraints. Lychee retains a manual pin.
 - **Workflow pin lint:** zizmor (`unpinned-uses`, `unpinned-images`,
   `ref-version-mismatch`) replaces the workflow-file part of
   `check_supply_chain_pins.py`. zizmor audits GitHub Actions workflows only. It
@@ -205,11 +209,9 @@ are not re-described.
   - **Dockerfile digests.** Every `FROM` line in `base.Dockerfile` and
     `reviewer.Dockerfile` must reference an image by `@sha256:` digest, or a
     build argument whose default does. The reviewer's `ARG AI_REVIEW_BASE_IMAGE`
-    default must be digest-pinned and identical to the base `FROM`. The same
-    digest requirement covers the `debian:trixie-slim` Cursor builder.
+    default must be digest-pinned and identical to the base `FROM`.
   - GitHub/GitLab image-pin equality.
   - `npm ci` and the pip `--constraint` usage in the Dockerfiles.
-  - Placeholder rejection in `cursor-agent.pin`.
 
   No off-the-shelf Dockerfile linter replaces these checks: hadolint's DL3007 only
   rejects `latest`. Adopting one later requires showing it rejects every mutable

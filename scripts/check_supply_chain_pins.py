@@ -5,7 +5,7 @@ Renovate keeps these pins current but never rejects a mutable reference, and
 zizmor (scripts/check_workflow_pins.py) audits only GitHub Actions workflows.
 What remains here is project-specific: Dockerfile digests, the image pins shared
 by the GitHub and GitLab templates, the lockfile and constraint usage in the
-Dockerfiles, and the hand-maintained CLI download pins.
+Dockerfiles, and the hand-maintained Grok candidate pin.
 
 Stdlib-only: the image publishing workflow runs this before any dependency install.
 """
@@ -27,7 +27,6 @@ GITLAB_REVIEW_TEMPLATE = ROOT / "ai-review/ci/review.gitlab-ci.yml"
 PACKAGE_JSON = IMAGES / "package.json"
 PYTHON_CONSTRAINTS = IMAGES / "python-constraints.txt"
 DEV_REQUIREMENTS = ROOT / "requirements-dev.txt"
-CURSOR_AGENT_PIN = IMAGES / "cursor-agent.pin"
 GROK_CLI_PIN = IMAGES / "grok-cli.pin"
 
 DIGEST = r"@sha256:[0-9a-f]{64}"
@@ -286,7 +285,6 @@ def issues() -> list[str]:
         *_exact_requirement_issues("requirements-dev.txt", _read(DEV_REQUIREMENTS), markers=True),
         *_pip_install_issues(base, constraints),
         *_npm_issues(reviewer, package),
-        *_cli_pin_issues(CURSOR_AGENT_PIN.name, _read(CURSOR_AGENT_PIN)),
         *_cli_pin_issues(GROK_CLI_PIN.name, _read(GROK_CLI_PIN)),
     ]
 

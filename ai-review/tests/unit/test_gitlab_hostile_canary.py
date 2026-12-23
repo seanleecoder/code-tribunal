@@ -19,6 +19,9 @@ from tests.support.repository_script import load_repository_script
 ROOT = Path(__file__).resolve().parents[3]
 hostile = load_repository_script("canary_gitlab", ROOT / "scripts/canary_gitlab.py")
 TEMPLATE_SHA = "a" * 40
+# Named here, not read from the script, so a shorter production list fails a test.
+# Cursor is paused, but a consumer can still hold its key.
+ISOLATED_CREDENTIALS = ("CURSOR_API_KEY", "OPENROUTER_API_KEY", "GITLAB_TOKEN")
 
 
 def _gitlab_log(lines: list[str]) -> str:
@@ -38,7 +41,7 @@ class FakeGitLab:
         prepare_upload: str = "WARNING: inputs/: no matching files\nERROR: No files to upload",
     ) -> None:
         lines = []
-        for name in hostile.GITLAB_SECRETS:
+        for name in ISOLATED_CREDENTIALS:
             lines.append(f'\x1b[32;1m$ echo "{name} IS PRESENT" || echo "{name} absent"\x1b[0;m')
             lines.append(f"{name} IS PRESENT" if name in present else f"{name} absent")
         self.trace = _gitlab_log(lines)
@@ -131,7 +134,7 @@ def _creation_api(response: object) -> mock.Mock:
 class HostileConfigTests(unittest.TestCase):
     def test_config_reports_presence_only_and_is_rejected_by_the_auditor(self) -> None:
         text = hostile.hostile_config(TEMPLATE_SHA)
-        for name in hostile.GITLAB_SECRETS:
+        for name in ISOLATED_CREDENTIALS:
             with self.subTest(name=name):
                 self.assertIn(f'echo "{name} IS PRESENT"', text)
                 self.assertNotIn(f'echo "${name}', text)
@@ -323,12 +326,14 @@ class HostileProbeTests(unittest.TestCase):
                 self.assertIn(f"HTTP {status}", written["steps"][-1]["error"])
 
     def test_a_present_credential_fails_and_keeps_earlier_steps(self) -> None:
-        written = self._run_probe(FakeGitLab(present=("GITLAB_TOKEN",)))
-        self.assertEqual(
-            [step["name"] for step in written["steps"]],
-            ["auditor_rejects_hostile", "credentials_withheld"],
-        )
-        self.assertIn("GITLAB_TOKEN", written["steps"][-1]["error"])
+        for name in ("CURSOR_API_KEY", "GITLAB_TOKEN"):
+            with self.subTest(name=name):
+                written = self._run_probe(FakeGitLab(present=(name,)))
+                self.assertEqual(
+                    [step["name"] for step in written["steps"]],
+                    ["auditor_rejects_hostile", "credentials_withheld"],
+                )
+                self.assertIn(f"'{name}': 'present'", written["steps"][-1]["error"])
 
 
 if __name__ == "__main__":

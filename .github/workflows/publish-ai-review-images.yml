@@ -12,7 +12,7 @@ permissions:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAMESPACE: seanleecoder/code-tribunal
-  IMAGE_VERSION: "3.1"
+  IMAGE_VERSION: "4.0"
   AI_REVIEW_CLAUDE_NPM_PACKAGE: "@anthropic-ai/claude-code"
   AI_REVIEW_CODEX_NPM_PACKAGE: "@openai/codex"
   AI_REVIEW_OPENCODE_NPM_PACKAGE: "@opencode/cli"
@@ -151,8 +151,7 @@ jobs:
           # The reviewer scope of the image's own packaged smoke suite, again invoked
           # by module name. It replaces the inline mock-review shell that used to live
           # here and covers two properties that shell did not: the critique stage, and
-          # the cursor seat, which ships in this image but was absent from the
-          # `for reviewer in claude codex opencode` loop.
+          # a panel taken from the registry's active seats.
           #
           # These cases are a separate scope from `base` because they need the pinned
           # CLIs, which only the reviewer tag has — one suite run against one tag

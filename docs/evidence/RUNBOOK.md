@@ -142,6 +142,9 @@ released image, is refreshed in place. Use a
 
 ### Effort routes and the three-seat default smoke
 
+While Cursor is paused, the canary `panel` already runs the three default seats, so
+a separate three-seat smoke is not needed.
+
 A green canary `panel` proves every seat succeeded in review and critique, and
 consensus binds evidence to prepare's resolved configuration. It does not prove which model
 the provider served: a batch's `model` is copied from the configuration. The canary
@@ -156,7 +159,7 @@ route, such as a non-default effort; read each seat's effort from the prepare
 manifest's `effective_config`. For that run:
 
 - Select the roster only in that run's temporary workflow or template; keep the
-  demos' resting roster at four seats.
+  demos' resting roster at every seat that is not paused.
 - Leave model and effort overrides missing or blank so the shipped defaults apply,
   except for the route under test. For a model that requires absent effort, see
   [effort inheritance and clearing](../configuration.md#effort-inheritance-and-clearing).
@@ -171,11 +174,11 @@ Reuse a passing run on the same runtime and image pair rather than repeating it.
 
 ### Cursor model-specific check
 
-Optional; Cursor is already a supported opt-in seat. Run it when a deployment needs
-evidence for one specific Cursor model, or before adding Cursor to the default
+Optional. Needs an image that contains the Cursor CLI; images after 3.1.3 do not.
+Run it when a deployment needs evidence for one specific Cursor model, or before adding Cursor to the default
 roster.
 
-1. Resolve the exact selector with `cursor-agent --list-models` on the pinned CLI,
+1. Resolve the exact selector with `cursor-agent --list-models` on the image's CLI,
    and set it through `AI_REVIEW_CURSOR_MODEL`. `auto` is supported for ordinary
    operation but proves nothing about a particular model. Cursor has no separate
    effort variable; reasoning depth is part of the selector, such as
@@ -187,11 +190,12 @@ This proves the route, not the deny policy; see [carried gaps](#carried-coverage
 
 ### Cursor runtime probe
 
-Run it after a `cursor-agent.pin` bump, or before relying on Cursor's deny policy.
+Needs an image that contains the Cursor CLI; images after 3.1.3 do not. Run it after
+a Cursor CLI version change, or before relying on Cursor's deny policy.
 It spends a few Cursor requests. Dispatch
 [`cursor-runtime-probe.yml`](../../.github/workflows/cursor-runtime-probe.yml) from
-`main` with a published, digest-pinned reviewer image built from the pin under
-test, and approve the `candidate-canary` environment:
+`main` with a published, digest-pinned reviewer image that contains the CLI
+under test, and approve the `candidate-canary` environment:
 
 ```bash
 gh workflow run cursor-runtime-probe.yml --ref main \
@@ -288,10 +292,10 @@ your own GitLab deployment, or for a fork-based variant.
 1. Open a merge request from an **unprotected** source branch or fork, and confirm
    through the branches API that its effective `protected` flag is false, including
    wildcard rules. Protected `OPENROUTER_API_KEY` and `GITLAB_TOKEN` must be
-   withheld, prepare must fail closed with every later stage skipped, and no input
-   file may be uploaded. Accept an empty archive or one with only empty directories
-   under `inputs/`; any file, symlink, unexpected path or corrupt archive fails the
-   probe.
+   withheld, as must `CURSOR_API_KEY` if the project still holds it.
+   Prepare must fail closed with every later stage skipped, and no input file may be
+   uploaded. Accept an empty archive or one with only empty directories under
+   `inputs/`; any file, symlink, unexpected path or corrupt archive fails the probe.
 2. From a trusted checkout, audit the composition:
    `python scripts/pipeline_trust.py <consumer .gitlab-ci.yml> --template-project <org/template> --template-sha <sha>`.
 3. Attempt template or job replacement, trusted image and configuration overrides,
@@ -302,9 +306,9 @@ your own GitLab deployment, or for a fork-based variant.
 
 ## Carried coverage gaps
 
-Reviewed for 3.1.2 on 2026-12-12: the gaps below remain. The Cursor
-deny-policy probe on this image was inconclusive, and repository-read coverage
-is still unwitnessed.
+Reviewed for 4.0.0 on 2026-12-23: the gaps below remain. The two Cursor gaps do
+not affect the 4.0.0 image, which does not contain the Cursor CLI. They must be
+closed or restated before the seat returns.
 
 Live-coverage paths no run has exercised yet. The release pull-request checklist's
 **Known limitations** item keeps this table current. Claim limits that no live run
@@ -314,9 +318,9 @@ the [security model](../SECURITY_MODEL.md).
 | Gap | Why it is unproven | How to close it |
 |---|---|---|
 | GitLab fork-based merge request | the hostile probe uses an unprotected in-project branch | run the [hostile-MR checklist](#gitlab-hostile-mr-checklist) from a fork |
-| GitLab source snapshots on web/API, merged results, merge trains, stale queued inputs, inherited caches and runner LFS/submodule setup | regression tests cover local source materialization and rejection, but no live run has exercised these modes; the demo forbids pipeline variables, including a supplied MR IID | retain the demo's variable restriction; record these gaps until separately authorized evidence covers the modes. The 3.1.2 panel and lifecycle campaigns cover only the detached-MR path |
+| GitLab source snapshots on web/API, merged results, merge trains, stale queued inputs, inherited caches and runner LFS/submodule setup | regression tests cover local source materialization and rejection, but no live run has exercised these modes; the demo forbids pipeline variables, including a supplied MR IID | retain the demo's variable restriction; record these gaps until separately authorized evidence covers the modes. The 4.0.0 panel and lifecycle campaigns cover only the detached-MR path |
 | Cursor repository reads | Cursor's CLI emits no structured tool telemetry, so neither run health nor the canary can witness a read; Cursor is reported as `unverified` and admitted on its exit rule alone (see [SUPPLY_CHAIN.md](../../ai-review/images/SUPPLY_CHAIN.md)) | a pinned structured output mode that reports correlatable tool outcomes, then a Cursor witness in the canary |
-| Cursor deny policy | the 2026-12-12 probe of this image ([run 48988883449](https://github.com/seanleecoder/code-tribunal/actions/runs/48988883449), Cursor 2026.11.22-e9042b2) stayed inconclusive: the filesystem was clean and no hostile violation was observed, but refusal evidence was unwitnessed, and `--sandbox enabled` did not start. A review success still does not prove the deny policy (see [SUPPLY_CHAIN.md](../../ai-review/images/SUPPLY_CHAIN.md)) | a [Cursor runtime probe](#cursor-runtime-probe) whose traces witness the refusals. Keep `--sandbox disabled` until a run shows the sandbox starting. Required before Cursor joins the default roster |
+| Cursor deny policy | the 2026-12-12 probe of the 3.1.2 image ([run 48988883449](https://github.com/seanleecoder/code-tribunal/actions/runs/48988883449), Cursor 2026.11.22-e9042b2) stayed inconclusive: the filesystem was clean and no hostile violation was observed, but refusal evidence was unwitnessed, and `--sandbox enabled` did not start. A review success still does not prove the deny policy (see [SUPPLY_CHAIN.md](../../ai-review/images/SUPPLY_CHAIN.md)) | a [Cursor runtime probe](#cursor-runtime-probe) whose traces witness the refusals. Keep `--sandbox disabled` until a run shows the sandbox starting. Required before Cursor joins the default roster |
 | Paths the uniform mock cannot reach: below-quorum FYI, the inline-unmappable summary fallback, a noise-demoted FYI entry (SPEC-67) | the mock emits identical, always-anchorable findings on every seat and no critiques | per-seat, unmappable-anchor and noise-voting mock scenarios; regression tests cover all three meanwhile |
 | Invalid-location finding loss | location rejection is regression-covered; the summary's run details post each job's dropped and cap-omitted counts (SPEC-66), but no live run has produced a loss | a mock scenario with an invalid location beside a valid finding |
 | Platform-visible re-anchoring of a moved comment | updating a comment rewrites its body, not its diff position; context-based thread identity continuity is regression-covered; existing platform positions do not move | an optional live push that moves the anchored line |

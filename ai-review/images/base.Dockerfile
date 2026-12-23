@@ -1,4 +1,4 @@
-FROM python:3.15.3-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+FROM python:3.15.3-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 # Test-only packaging marker with no production runtime behavior; checkout-based tests must not override it.
 ENV PYTHONUNBUFFERED=1 \
@@ -19,6 +19,7 @@ RUN --mount=type=bind,source=ai-review/images/python-constraints.txt,target=/tmp
       --constraint /tmp/python-constraints.txt \
       jsonschema PyYAML requests
 
+COPY LICENSE /opt/ai-review/LICENSE
 COPY ai-review/adapters /opt/ai-review/adapters
 COPY ai-review/config /opt/ai-review/config
 COPY ai-review/prompts /opt/ai-review/prompts

@@ -2,8 +2,8 @@ schema_version: review_config.v4
 
 # Trusted image defaults. Custom configurations may omit seats and individual
 # fields; prepare fills them from this file before applying operator overrides.
-# AI_REVIEW_REVIEWERS selects three or four seats. Cursor is off by default
-# because it sends repository content to Cursor's backend instead of OpenRouter.
+# AI_REVIEW_REVIEWERS selects at least three seats. Cursor is paused: enabling it
+# fails prepare because the reviewer image does not contain its CLI.
 # Adapter paths, credentials and endpoints remain in the trusted registry.
 reviewers:
   claude:

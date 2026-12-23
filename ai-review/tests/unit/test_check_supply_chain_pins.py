@@ -132,7 +132,7 @@ class SupplyChainPinCheckTests(unittest.TestCase):
 
     def test_shipped_dockerfiles_pin_every_stage(self) -> None:
         reviewer = _read(pins.REVIEWER_DOCKERFILE)
-        mutated = reviewer.replace("FROM debian:trixie-slim@sha256:", "FROM debian:trixie-slim#", 1)
+        mutated = re.sub(r"(?m)^(FROM node:[^@\s]+)@sha256:", r"\1#", reviewer, count=1)
         self.assertNotEqual(mutated, reviewer)
         self.assertTrue(pins._dockerfile_issues("reviewer.Dockerfile", mutated))
 
@@ -228,11 +228,7 @@ class SupplyChainPinCheckTests(unittest.TestCase):
         self.assertTrue(pins._npm_issues(reviewer, package))
 
     def test_cli_pins_reject_placeholders_and_missing_fields(self) -> None:
-        for pin in (pins.CURSOR_AGENT_PIN, pins.GROK_CLI_PIN):
-            with self.subTest(pin=pin.name):
-                self._check_cli_pin(pin)
-
-    def _check_cli_pin(self, pin: Path) -> None:
+        pin = pins.GROK_CLI_PIN
         text = _read(pin)
         self.assertEqual(pins._cli_pin_issues(pin.name, text), [])
         values = dict(line.split("=", 1) for line in text.splitlines() if line and line[0] != "#")
@@ -246,7 +242,7 @@ class SupplyChainPinCheckTests(unittest.TestCase):
                 self.assertTrue(pins._cli_pin_issues(pin.name, mutated))
 
     def test_reviewer_cli_bump_alone_passes(self) -> None:
-        """Renovate bumps a CLI with its lockfile; no .pin file changes with it."""
+        """Renovate bumps a CLI with its lockfile; no other pin changes with it."""
         package = json.loads(_read(pins.PACKAGE_JSON))
         package["dependencies"]["@opencode/cli"] = "99.0.0"
 

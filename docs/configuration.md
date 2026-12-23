@@ -40,7 +40,7 @@ Every reviewer is a peer, so any of them may sit out. Select the panel with a
 single roster variable:
 
 ```
-AI_REVIEW_REVIEWERS=claude,codex,cursor
+AI_REVIEW_REVIEWERS=claude,codex,opencode
 ```
 
 The seats named are enabled and every other configured seat is disabled. A seat
@@ -53,7 +53,7 @@ skipped artifacts and cast no vote.
 
 Rules, all enforced at config load with a loud `ConfigError`:
 
-- Three or four seats may be enabled. One- and two-seat panels are rejected. A
+- At least three seats must be enabled. One- and two-seat panels are rejected. A
   finding surfaces only when two reviewer identities support it independently
   across review and critique, and a two-seat panel cannot reach that after losing
   a seat — the run would then report an empty review indistinguishable from a
@@ -63,6 +63,7 @@ Rules, all enforced at config load with a loud `ConfigError`:
 - The resolved configuration contains exactly the four first-party reviewer keys.
   Unknown names are rejected. Omitted seats inherit shipped defaults; use
   `enabled: false` or the roster variable to disable one.
+- A paused seat cannot be enabled. Cursor is currently paused.
 - `AI_REVIEW_REVIEWERS` is the only environment-level panel selector. The YAML
   `enabled` values provide the default when it is unset. Retired per-seat
   `AI_REVIEW_<REVIEWER>_ENABLED` variables fail prepare like any other unknown
@@ -80,6 +81,11 @@ snapshot content it reads reach Cursor rather than OpenRouter (the
 [egress exception](../ai-review/images/SUPPLY_CHAIN.md#cursor-cli-egress-exception)).
 Enable it only if you deliberately accept that path; `AI_REVIEW_CURSOR_MODEL`
 selects its model.
+
+**Cursor is paused.** Reviewer images after 3.1.3 do not contain the Cursor CLI.
+Prepare fails if `AI_REVIEW_REVIEWERS` names `cursor` or, without a roster, the YAML
+enables it. Use `claude,codex,opencode`, or leave the variable unset; see the
+[decision](improvement-specs/README.md#cursor-image-decision-2026-12-23).
 
 Prepare captures the roster in the effective-config digest. Set it at
 repository/project or group scope so prepare receives it. Later job environments
@@ -174,8 +180,7 @@ below. Gemini 4 Hydrogen uses the existing OpenCode → OpenRouter route and
 For more review quality, raise Claude Sonnet 5.5 to `xhigh` or `max` or GPT-6.1
 Sol to `xhigh`, or choose a higher-effort Cursor variant such as `grok-4.7-xhigh`.
 Cursor selectors change between CLI releases: resolve the exact one with
-`cursor-agent --list-models` on the
-[pinned CLI](../ai-review/images/cursor-agent.pin), as the
+`cursor-agent --list-models` on the CLI in the image, as the
 [Cursor model-specific check](evidence/RUNBOOK.md#cursor-model-specific-check)
 describes.
 Cursor has no separate Code Tribunal effort variable;
@@ -432,9 +437,7 @@ surface.
 | `AI_REVIEW_OPENCODE_NPM_PACKAGE` | Pinned OpenCode package name during image build. |
 | `AI_REVIEW_ROOT_DIR` | Internal shell path to the implementation root. |
 
-Cursor Agent has no package-name variable: the image installs the tarball pinned,
-with its SHA-256, in
-[`ai-review/images/cursor-agent.pin`](../ai-review/images/cursor-agent.pin).
+Cursor Agent has no package-name variable because the image does not install it.
 
 ## Stage visibility and integrity
 

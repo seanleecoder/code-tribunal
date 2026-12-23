@@ -25,7 +25,7 @@ from tests.support.repository_script import load_repository_script
 
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG_PATH = ROOT / "ai-review/config/review.yaml"
-CAPTURE_PATH = ROOT / "ai-review/tests/fixtures/codex/mcp-read.json"
+CAPTURE_PATH = ROOT / "ai-review/tests/fixtures/codex/exec-read.json"
 
 
 def _result(text: str) -> dict:
@@ -209,6 +209,7 @@ def test_generated_panel_observes_read_through_shipped_runner(tmp_path, platform
     # captured CLI stream. Only the Codex executable is replaced locally.
     captured_stdout = json.loads(CAPTURE_PATH.read_text(encoding="utf-8"))["stdout"]
     if not observed:
+        # Leave the completed exec in place. Only the MCP read can prove access.
         captured_stdout = (
             "\n".join(
                 line for line in captured_stdout.splitlines() if '"mcp_tool_call"' not in line
@@ -217,12 +218,7 @@ def test_generated_panel_observes_read_through_shipped_runner(tmp_path, platform
         )
     stream = tmp_path / "codex.jsonl"
     stream.write_text(
-        # The recorded read predates numbered read_file output; number it as the
-        # shipped repository server does.
-        captured_stdout.replace("sentinel.txt", str(probe.FIXTURE_PATH)).replace(
-            '"CAPTURED_SNAPSHOT_SENTINEL"', '"1\\tCAPTURED_SNAPSHOT_SENTINEL"'
-        ),
-        encoding="utf-8",
+        captured_stdout.replace("sentinel.txt", str(probe.FIXTURE_PATH)), encoding="utf-8"
     )
     codex = tmp_path / "codex"
     shell = shutil.which("sh")

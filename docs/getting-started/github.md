@@ -77,7 +77,7 @@ In **Settings → Secrets and variables → Actions**, create:
 | Secret | `OPENROUTER_API_KEY` | yes | Claude, Codex, and OpenCode model calls |
 | Secret | `CURSOR_API_KEY` | only when Cursor is selected | Peer reviewer seat; the workflow passes it to the Cursor job only when `AI_REVIEW_REVIEWERS` names `cursor` |
 | Secret | `AI_REVIEW_GITHUB_RESOLVE_TOKEN` | conditional | Fine-grained token for resolve/unresolve; configure it for organization-repository command authorization or whenever the built-in token is rejected |
-| Variable | `AI_REVIEW_REVIEWERS` | optional | Comma-separated panel of at least three seats, such as `claude,codex,cursor`; defaults to Claude, Codex, and OpenCode. Cursor on GitHub must be selected here, not only in YAML |
+| Variable | `AI_REVIEW_REVIEWERS` | optional | Comma-separated panel of at least three seats, such as `claude,codex,opencode`; defaults to Claude, Codex, and OpenCode. Cursor on GitHub must be selected here, not only in YAML |
 | Variable | `AI_REVIEW_MANUAL` | optional | Exact `true` disables automatic review jobs; use manual dispatch |
 
 The resolve token should be a fine-grained token restricted to this repository
@@ -92,7 +92,8 @@ normally report authorized users as `MEMBER` or `COLLABORATOR`, so configure the
 resolve token there for command authorization. Ordinary comments and state
 continue to use `GITHUB_TOKEN`.
 
-Cursor is off by default; see
+Cursor is off by default and [paused](../configuration.md#choosing-the-panel): selecting it
+with an image after 3.1.3 fails prepare. See
 [choosing the panel](../configuration.md#choosing-the-panel) before enabling it.
 
 Runtime reviewer and policy variables are listed in the

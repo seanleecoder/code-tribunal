@@ -4,15 +4,15 @@
 variables:
   # Public GHCR images. Replace all three values together when bumping to a
   # newer published commit.
-  AI_REVIEW_BASE_IMAGE: "ghcr.io/seanleecoder/code-tribunal/ai-review-base:3.1-645ba6ffe43d406eda2c0d095909c4a04024ba54@sha256:50eda5316c879fca8648261fe8e2c218192041391cbe552e0860b1c0bddf1848"
-  AI_REVIEW_REVIEWER_IMAGE: "ghcr.io/seanleecoder/code-tribunal/ai-review-reviewer:3.1-645ba6ffe43d406eda2c0d095909c4a04024ba54@sha256:773db897e0ce68ff42ce5da3027ae2c496d9962253aa1fa6ed2b1625bf159fa4"
-  AI_REVIEW_TRUSTED_IMAGE_SHA: "645ba6ffe43d406eda2c0d095909c4a04024ba54"
+  AI_REVIEW_BASE_IMAGE: "ghcr.io/seanleecoder/code-tribunal/ai-review-base:4.0-140193ef97dbd8489603304cc23369bc6fd727ac@sha256:719c45708391fa24abb09a0f77650f1750f57c08d1f86fb481b957c495966891"
+  AI_REVIEW_REVIEWER_IMAGE: "ghcr.io/seanleecoder/code-tribunal/ai-review-reviewer:4.0-140193ef97dbd8489603304cc23369bc6fd727ac@sha256:a41e9c88e40caeb8a4fe132c4c98508e7a4a0e15a8fa832b7ed0a94792f0be58"
+  AI_REVIEW_TRUSTED_IMAGE_SHA: "140193ef97dbd8489603304cc23369bc6fd727ac"
   AI_REVIEW_CONFIG: /opt/ai-review/config/review.yaml
   PYTHONPATH: /opt/ai-review/src
   # Prepare resolves model, effort, roster and posting-mode overrides once.
   # Downstream stages consume effective_config from the prepared manifest;
   # environment changes in later jobs cannot change this run's policy.
-  # AI_REVIEW_REVIEWERS selects three or four first-party seats. Jobs for omitted
+  # AI_REVIEW_REVIEWERS selects at least three first-party seats. Jobs for omitted
   # seats write skipped artifacts and never call a provider.
   # Do not set AI_REVIEW_LOCAL_MOCK as a project/pipeline variable in production
   # (mock is forbidden).
