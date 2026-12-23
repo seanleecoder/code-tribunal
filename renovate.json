@@ -1,10 +1,17 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", "helpers:pinGitHubActionDigestsToSemver"],
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigestsToSemver", "schedule:weekly"],
+  "updateNotScheduled": false,
+  "osvVulnerabilityAlerts": true,
   "pip_requirements": {
     "managerFilePatterns": ["/^ai-review/images/python-constraints\\.txt$/"]
   },
   "packageRules": [
+    {
+      "description": "One weekly pull request; majors get their own. Vulnerability fixes skip the group and schedule.",
+      "matchPackageNames": ["*"],
+      "groupName": "weekly dependency updates"
+    },
     {
       "description": "Release identity: re-pinned by hand in the release commit (ADR-0004 decision 4).",
       "matchPackageNames": ["ghcr.io/seanleecoder/code-tribunal/**"],
