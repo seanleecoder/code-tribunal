@@ -1,6 +1,8 @@
 # ADR-0005 — Replace the optional Cursor reviewer with Grok Build
 
-- **Status** — Proposed. Migration deferred. The shipped reviewer remains Cursor.
+- **Status** — Proposed. Migration deferred. The Cursor seat is
+  [paused](0003-product-invariants-and-complexity-envelope.md#amendment-2026-12-23-cursor-seat-paused)
+  and its CLI is no longer shipped.
 - **Date** — 2026-12-12
 - **Scope** — Amend the named reviewers and tool policy in
   [ADR-0003](0003-product-invariants-and-complexity-envelope.md) and the CLI
@@ -16,8 +18,9 @@ consent to send it to the xAI API or charge a different account.
 
 ## Proposed decision
 
-In 4.0, replace `cursor` with `grok` in the trusted registry. The default panel
-remains Claude, Codex and OpenCode. A deployment explicitly selecting Grok
+In a later major release, replace `cursor` with `grok` in the trusted
+registry. The default panel remains Claude, Codex and OpenCode. A deployment
+explicitly selecting Grok
 supplies `XAI_API_KEY` and may override the named model with
 `AI_REVIEW_GROK_MODEL`. Effort remains unset. The runner owns the
 [API base](https://docs.grok.com/build/settings/reference) and supplies no
@@ -30,7 +33,7 @@ double-count a vote. Keep existing thread matching, historical attribution,
 review and critique rounds, artifact schemas and reducer rules.
 
 Pin the versioned Linux x86-64 executable by SHA-256 and disable updates.
-Replace the Cursor download and its packaging exceptions only after verifying
+Add the Grok download to the reviewer image only after verifying
 redistribution terms and qualifying the candidate. Keep the signed tag,
 template pins and Candidate Canary as the release process.
 
@@ -67,6 +70,18 @@ Docker refused namespace creation before any model request. Keep the existing
 container restrictions. Adoption requires a working isolation design under
 those restrictions and evidence for each permitted tool. Any reliance on
 CLI permissions alone requires an explicit decision here.
+
+Landlock alone is not available for this either. The
+[Landlock experiment](https://github.com/seanleecoder/code-tribunal/actions/runs/51409882713/job/158850971856)
+requested a custom profile that extends `strict` without a `deny` list, in
+the unmodified image. The kernel reported Landlock ABI 8, but 2.0.15 exited
+before any model request because it could not run Bubblewrap. Whether
+Landlock would have confined reads remains untested. The
+[sandbox guide](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/18-sandbox.md)
+explains the refusal: every base profile except `devbox` write-protects
+Grok's own configuration through read-only mounts, and `devbox` reads
+everywhere. In the public source, `strict` also grants reads of `/tmp`,
+`/var`, `/etc`, `/proc` and the Grok home, so it is wider than the snapshot.
 
 [The permission checks](https://github.com/seanleecoder/code-tribunal/actions/runs/49057120637/job/150899793157)
 show why the current configuration fails. An explicit `Read` denial prevented

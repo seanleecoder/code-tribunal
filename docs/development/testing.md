@@ -220,14 +220,19 @@ workspaces remain unchanged. In each stage, stall a separate model request
 until the image's process runner times out. Check for surviving processes
 in the container's private PID namespace after every case.
 
-The three `landlock` cases ask for a custom profile that extends `strict`
-without a `deny` list, in the unmodified image without Bubblewrap. They
-report the kernel's Landlock version and require Grok's own event showing
-that the profile was enforced. `landlock` reads inside the snapshot.
+To check whether Landlock alone can confine reads, run
+`scripts/probe_grok_startup.sh <reviewer-image> landlock`. Its three cases
+ask for a custom profile that extends `strict` without a `deny` list, in the
+unmodified image without Bubblewrap. They report the kernel's Landlock
+version and require Grok's own event showing that the profile was enforced.
+`landlock` reads inside the snapshot.
 `landlock-outside` reads under `/srv`, which the profile does not grant.
 `landlock-tmp` reads a sibling of the snapshot in `/tmp`, which
 [strict grants](https://docs.grok.com/build/features/sandbox). Both outside
-reads must be refused by the kernel, not by a permission rule.
+reads must be refused by the kernel, not by a permission rule. On 2.0.15
+[all three failed](https://github.com/seanleecoder/code-tribunal/actions/runs/51409882713/job/158850971856)
+because the CLI refuses to start without Bubblewrap. Rerun them for a new
+candidate pin.
 
 To reproduce the [strict sandbox experiment](../decisions/0005-grok-build-reviewer.md#tool-isolation),
 run `scripts/probe_grok_startup.sh <reviewer-image> strict` on a host with

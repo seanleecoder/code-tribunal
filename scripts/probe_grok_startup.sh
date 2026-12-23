@@ -1,8 +1,8 @@
 #!/bin/sh
 # Mount the candidate only into disposable containers. Neither image ships it.
 set -eu
-if [ "$#" -ne 1 ] && ! { [ "$#" -eq 2 ] && [ "$2" = strict ]; }; then
-  echo 'usage: probe_grok_startup.sh <reviewer-image> [strict]' >&2
+if [ "$#" -ne 1 ] && ! { [ "$#" -eq 2 ] && { [ "$2" = strict ] || [ "$2" = landlock ]; }; }; then
+  echo 'usage: probe_grok_startup.sh <reviewer-image> [strict|landlock]' >&2
   exit 2
 fi
 image="$1"
@@ -44,13 +44,21 @@ if [ "${2:-}" = strict ]; then
 fi
 
 status=0
+if [ "${2:-}" = landlock ]; then
+  # The same base profile in the unmodified image, without Bubblewrap.
+  for scenario in landlock landlock-outside landlock-tmp; do
+    run_case review "$scenario" || status=1
+  done
+  exit "$status"
+fi
+
 run_case review mcp || status=1
 for stage in review critique; do
   for scenario in acp short full timeout; do
     run_case "$stage" "$scenario" || status=1
   done
 done
-for scenario in denied outside grep grep-outside landlock landlock-outside landlock-tmp; do
+for scenario in denied outside grep grep-outside; do
   run_case review "$scenario" || status=1
 done
 exit "$status"
