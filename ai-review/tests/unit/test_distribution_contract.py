@@ -100,8 +100,27 @@ class RepositoryDistributionContractTests(unittest.TestCase):
         notices = _LICENSES / "THIRD_PARTY_NOTICES.md"
         named = set(re.findall(r"\]\((?!https?:)([^)]+)\)", notices.read_text(encoding="utf-8")))
         texts = {path for path in _LICENSES.rglob("*") if path.is_file() and path != notices}
+        # Spelled out, so that removing a text together with its link still fails.
+        expected = {
+            "codex/LICENSE",
+            "codex/LICENSE-ratatui",
+            "codex/LICENSE-rusty_v8",
+            "codex/LICENSE-v8",
+            "codex/LICENSE-wezterm",
+            "codex/NOTICE",
+            "opencode/LGPL-2.0",
+            "opencode/LGPL-2.1",
+            "opencode/LICENSE",
+            "opencode/LICENSE-bun",
+            "opencode/MIT-template",
+            "ripgrep/COPYING-jemalloc",
+            "ripgrep/LICENCE-pcre2",
+            "ripgrep/LICENSE-MIT",
+            "ripgrep/LICENSE-sljit",
+        }
 
-        self.assertEqual(named, {path.relative_to(_LICENSES).as_posix() for path in texts})
+        self.assertEqual(named, expected)
+        self.assertEqual({path.relative_to(_LICENSES).as_posix() for path in texts}, expected)
         for path in texts:
             self.assertTrue(path.read_text(encoding="utf-8").strip(), f"{path} is empty")
 
