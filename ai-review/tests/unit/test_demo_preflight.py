@@ -16,7 +16,7 @@ preflight = load_repository_script("demo_preflight", ROOT / "scripts/demo_prefli
 
 NOW = datetime(2026, 9, 27, tzinfo=UTC)
 RECENT = "2026-09-20T00:00:00Z"
-ROSTER = "claude,codex,opencode,cursor"
+ROSTER = "claude,codex,opencode"
 
 
 def _gitlab_variable(
@@ -139,8 +139,14 @@ class DemoPreflightTests(unittest.TestCase):
                     "AI_REVIEW_REVIEWERS": ROSTER,
                 }
             ),
-            "must name cursor": _state(
-                github_variables={"AI_REVIEW_REVIEWERS": "claude,codex,opencode"}
+            "github: AI_REVIEW_REVIEWERS names paused reviewers ['cursor']": _state(
+                github_variables={"AI_REVIEW_REVIEWERS": "claude, codex, opencode, cursor"}
+            ),
+            "gitlab: AI_REVIEW_REVIEWERS names paused reviewers ['cursor']": _state(
+                gitlab_variables=[
+                    *_state()["gitlab_variables"],  # type: ignore[misc]
+                    _gitlab_variable("AI_REVIEW_REVIEWERS", value="claude,codex,cursor"),
+                ]
             ),
             "last set 69 days ago": _state(
                 github_secrets={
@@ -148,11 +154,8 @@ class DemoPreflightTests(unittest.TestCase):
                     "AI_REVIEW_GITHUB_RESOLVE_TOKEN": "2026-07-20T00:00:00Z",
                 }
             ),
-            "secret CURSOR_API_KEY is missing": _state(
-                github_secrets={
-                    "OPENROUTER_API_KEY": RECENT,
-                    "AI_REVIEW_GITHUB_RESOLVE_TOKEN": RECENT,
-                }
+            "secret OPENROUTER_API_KEY is missing": _state(
+                github_secrets={"AI_REVIEW_GITHUB_RESOLVE_TOKEN": RECENT}
             ),
             "unsupported variable AI_REVIEW_MERGE_GATE_ENABLED": _state(
                 gitlab_variables=[
@@ -345,7 +348,8 @@ class DemoPreflightTests(unittest.TestCase):
             ),
             NOW,
         )
-        self.assertEqual([c.level for c in checks], ["FAIL"] * 7)
+        expected = len(preflight.GITHUB_SECRETS) + len(preflight.GITLAB_SECRETS)
+        self.assertEqual([c.level for c in checks], ["FAIL"] * expected)
         for name in preflight.GITHUB_SECRETS:
             self.assertIn(f"github: secret {name} is missing", [c.message for c in checks])
         for name in preflight.GITLAB_SECRETS:

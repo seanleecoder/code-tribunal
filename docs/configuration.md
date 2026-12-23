@@ -53,7 +53,7 @@ skipped artifacts and cast no vote.
 
 Rules, all enforced at config load with a loud `ConfigError`:
 
-- Three or four seats may be enabled. One- and two-seat panels are rejected. A
+- At least three seats must be enabled. One- and two-seat panels are rejected. A
   finding surfaces only when two reviewer identities support it independently
   across review and critique, and a two-seat panel cannot reach that after losing
   a seat — the run would then report an empty review indistinguishable from a
@@ -63,6 +63,7 @@ Rules, all enforced at config load with a loud `ConfigError`:
 - The resolved configuration contains exactly the four first-party reviewer keys.
   Unknown names are rejected. Omitted seats inherit shipped defaults; use
   `enabled: false` or the roster variable to disable one.
+- A paused seat cannot be enabled. Cursor is currently paused.
 - `AI_REVIEW_REVIEWERS` is the only environment-level panel selector. The YAML
   `enabled` values provide the default when it is unset. Retired per-seat
   `AI_REVIEW_<REVIEWER>_ENABLED` variables fail prepare like any other unknown
@@ -81,9 +82,9 @@ snapshot content it reads reach Cursor rather than OpenRouter (the
 Enable it only if you deliberately accept that path; `AI_REVIEW_CURSOR_MODEL`
 selects its model.
 
-**Cursor is paused.** Reviewer images after 3.1.3 do not contain the Cursor CLI, so
-a selected Cursor seat fails and the panel degrades. Use
-`claude,codex,opencode` with those images; see the
+**Cursor is paused.** Reviewer images after 3.1.3 do not contain the Cursor CLI.
+Prepare fails if `AI_REVIEW_REVIEWERS` names `cursor` or, without a roster, the YAML
+enables it. Use `claude,codex,opencode`, or leave the variable unset; see the
 [decision](improvement-specs/README.md#cursor-image-decision-2026-12-23).
 
 Prepare captures the roster in the effective-config digest. Set it at

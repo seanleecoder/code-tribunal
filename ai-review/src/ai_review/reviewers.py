@@ -38,6 +38,8 @@ class ReviewerDefinition:
     state_directories: tuple[tuple[str, str], ...]
     environment: tuple[tuple[str, str], ...]
     home_files: tuple[tuple[str, str], ...]
+    # COMPAT-015: a paused seat stays registered but cannot be selected.
+    paused: bool
 
 
 _ALL_STAGES: frozenset[ReviewerStage] = frozenset({"review", "critique"})
@@ -59,6 +61,7 @@ def _definition(
     state_directories: tuple[tuple[str, str], ...] | None = None,
     environment: tuple[tuple[str, str], ...] = (),
     home_files: tuple[tuple[str, str], ...] = (),
+    paused: bool = False,
 ) -> ReviewerDefinition:
     return ReviewerDefinition(
         reviewer_id=reviewer_id,
@@ -76,6 +79,7 @@ def _definition(
         state_directories=state_directories or (("HOME", f"{reviewer_id}-home"),),
         environment=environment,
         home_files=home_files,
+        paused=paused,
     )
 
 
@@ -215,6 +219,8 @@ REVIEWERS: Mapping[str, ReviewerDefinition] = MappingProxyType(
             output_codec="batch_json",
             credential_variables=frozenset({"CURSOR_API_KEY"}),
             supports_effort=False,
+            # The reviewer image does not ship the Cursor CLI.
+            paused=True,
             cli_arguments=(
                 "-p",
                 "--output-format",
@@ -239,6 +245,9 @@ REVIEWERS: Mapping[str, ReviewerDefinition] = MappingProxyType(
 )
 
 REVIEWER_IDS = frozenset(REVIEWERS)
+PAUSED_REVIEWERS = frozenset(name for name, seat in REVIEWERS.items() if seat.paused)
+# The seats a panel can use, in registry order.
+ACTIVE_REVIEWERS = tuple(name for name in REVIEWERS if name not in PAUSED_REVIEWERS)
 
 
 def trusted_runtime_root() -> Path:

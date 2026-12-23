@@ -12,7 +12,7 @@ variables:
   # Prepare resolves model, effort, roster and posting-mode overrides once.
   # Downstream stages consume effective_config from the prepared manifest;
   # environment changes in later jobs cannot change this run's policy.
-  # AI_REVIEW_REVIEWERS selects three or four first-party seats. Jobs for omitted
+  # AI_REVIEW_REVIEWERS selects at least three first-party seats. Jobs for omitted
   # seats write skipped artifacts and never call a provider.
   # Do not set AI_REVIEW_LOCAL_MOCK as a project/pipeline variable in production
   # (mock is forbidden).

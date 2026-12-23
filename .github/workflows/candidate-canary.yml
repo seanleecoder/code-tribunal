@@ -18,7 +18,7 @@ on:
         type: string
       campaigns:
         description: >-
-          Comma-separated campaigns to run: panel (real four-seat panel, spends
+          Comma-separated campaigns to run: panel (real panel of every active seat, spends
           tokens), lifecycle (zero-token mock Chain B), and hostile (zero-token
           GitLab hostile-MR credential boundary)
         required: false

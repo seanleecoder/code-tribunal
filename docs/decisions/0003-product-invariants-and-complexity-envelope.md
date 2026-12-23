@@ -2,7 +2,8 @@
 
 - **Status:** Accepted; release authority amended by
   [ADR-0004](0004-simplified-release-process.md); reviewer tool policy amended
-  2026-11-17 ([below](#amendment-2026-11-17-no-shell-codex))
+  2026-11-17 ([below](#amendment-2026-11-17-no-shell-codex)); Cursor seat paused
+  2026-12-23 ([below](#amendment-2026-12-23-cursor-seat-paused))
 - **Date:** 2026-08-22
 - **Decision:** Product boundaries and review requirements
 
@@ -73,6 +74,19 @@ This is a fixed part of one reviewer's trusted invocation, not a plugin
 mechanism: the server is not configurable, discoverable or replaceable by
 consumers. Pinned CLIs remain trusted to honor documented behavior; Code
 Tribunal owns this server's containment and credential isolation.
+
+### Amendment (2026-12-23): Cursor seat paused
+
+The reviewer image no longer ships the Cursor CLI, because the CLI is proprietary
+and has no confirmed redistribution licence. The registry marks the seat `paused`.
+Cursor remains one of the four first-party reviewers, so its definition, adapter,
+template jobs and credential isolation stay, but no panel can use it: prepare
+rejects any configuration that enables it. The Candidate Canary runs every seat
+that is not paused, which is currently Claude, Codex and OpenCode.
+
+The pause is temporary compatibility path COMPAT-015 and is reviewed on 2027-03-31.
+Replacing the seat, fetching its CLI at job time, or retiring it needs a further
+amendment.
 
 ## Sources of truth
 

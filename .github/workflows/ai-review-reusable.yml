@@ -60,7 +60,7 @@ jobs:
           AI_REVIEW_OPENCODE_MODEL: ${{ vars.AI_REVIEW_OPENCODE_MODEL || '' }}
           AI_REVIEW_CURSOR_MODEL: ${{ vars.AI_REVIEW_CURSOR_MODEL || '' }}
           # Panel roster. Every reviewer is a peer: set AI_REVIEW_REVIEWERS to a
-          # comma-separated list (e.g. `claude,codex,cursor`) and the seats you list are
+          # comma-separated list (e.g. `claude,codex,opencode`) and the seats you list are
           # enabled while every other configured seat sits out. Leave it unset to use the
           # defaults in config/review.yaml.
           AI_REVIEW_REVIEWERS: ${{ vars.AI_REVIEW_REVIEWERS || '' }}

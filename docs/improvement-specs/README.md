@@ -78,7 +78,7 @@ unanchored advisories and review-scope exclusions. They are not on the roadmap.
 
 | Question | Decision | Consequence |
 |---|---|---|
-| Cursor CLI in the public reviewer image | Remove it and pause the seat | The CLI is proprietary and has no confirmed redistribution licence. The seat stays registered, but a live run fails until it has a CLI. A follow-up makes selecting it a clear configuration error and moves the canary to three seats; no release is cut before that. |
+| Cursor CLI in the public reviewer image | Remove it and pause the seat | The CLI is proprietary and has no confirmed redistribution licence. The seat stays registered, but prepare rejects a panel that selects it and the canary runs the other three ([ADR-0003](../decisions/0003-product-invariants-and-complexity-envelope.md#amendment-2026-12-23-cursor-seat-paused), COMPAT-015). The next release is a major version because it breaks deployments that select Cursor. |
 | Replacement | Wait for Grok Build to qualify | [PR #358](https://github.com/seanleecoder/code-tribunal/pull/358) holds the conditions. Review the pause on 2027-03-31: retire the seat, or fetch a pinned CLI at job time. |
 
 ## Repository-tool health decisions (2026-11-26)

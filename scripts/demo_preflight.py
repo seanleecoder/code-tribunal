@@ -4,7 +4,7 @@
 Checks the drift that surfaced mid-campaign during 2.0.0. It fails on a
 required status check nothing reports any more, a sticky mock variable, an
 unsupported GitLab variable that fails config load, ``AI_REVIEW_MANUAL=true`` on
-either consumer, a GitHub roster without ``cursor``, and a missing credential. GitLab
+either consumer, a roster that names a paused seat, and a missing credential. GitLab
 credentials and the GitLab manual flag are read at ``environment_scope="*"``,
 and those credentials must be protected and masked. It warns about unsupported
 GitHub variables and when the resolve token is more than 60 days old. It changes
@@ -24,6 +24,7 @@ from typing import Any
 
 from ai_review.canary_repo_read import CANARY_REVIEW_ENV
 from ai_review.config import unknown_environment_overrides
+from ai_review.reviewers import PAUSED_REVIEWERS
 from candidate_canary_common import (
     DEMO_PROJECT,
     DEMO_REPOSITORY,
@@ -144,15 +145,7 @@ def github_checks(runner: Runner, now: datetime) -> list[Check]:
                 "runs the Chain B procedure re-runs",
             )
         )
-    roster = {name.strip() for name in variables.get("AI_REVIEW_REVIEWERS", "").split(",")}
-    if "cursor" not in roster:
-        checks.append(
-            Check(
-                "FAIL",
-                "github: AI_REVIEW_REVIEWERS must name cursor, or the canary's "
-                "Cursor seat never receives CURSOR_API_KEY",
-            )
-        )
+    checks.extend(_paused_seat_checks("github", variables.get("AI_REVIEW_REVIEWERS", "")))
 
     secrets = {
         item["name"]: item["updated_at"]
@@ -175,6 +168,13 @@ def github_checks(runner: Runner, now: datetime) -> list[Check]:
             )
         )
     return checks
+
+
+def _paused_seat_checks(platform: str, roster: str) -> list[Check]:
+    paused = sorted(PAUSED_REVIEWERS & {name.strip() for name in roster.split(",")})
+    if not paused:
+        return []
+    return [Check("FAIL", f"{platform}: AI_REVIEW_REVIEWERS names paused reviewers {paused}")]
 
 
 def gitlab_checks(runner: Runner) -> list[Check]:
@@ -203,6 +203,8 @@ def gitlab_checks(runner: Runner) -> list[Check]:
                 "automatic campaigns require it to start without manual intervention",
             )
         )
+    roster = str(by_name.get("AI_REVIEW_REVIEWERS", {}).get("value", ""))
+    checks.extend(_paused_seat_checks("gitlab", roster))
     for name in GITLAB_SECRETS:
         item = by_name.get(name)
         if item is None:
