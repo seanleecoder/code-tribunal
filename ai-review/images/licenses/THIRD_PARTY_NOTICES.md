@@ -62,7 +62,7 @@ The executable embeds the Bun runtime.
 Source: <https://github.com/oven-sh/bun> and <https://github.com/oven-sh/WebKit>.
 
 [Bun's licence file](opencode/LICENSE-bun) is an unchanged copy of `LICENSE.md` at tag
-`bun-v1.4.4`, the version that OpenCode's source declares at tag `v2.6.6`. This records
+`bun-v1.4.4`, the version that OpenCode's source declares at tag `v2.6.7`. This records
 where the text came from. It does not identify the Bun build inside the executable.
 
 Bun's licence file says "Bun itself is MIT-licensed", but gives no copyright line and no
