@@ -41,8 +41,8 @@ done. The audit also records the rejected and deferred product calls.
 - **SPEC-46** (unanchored advisories) and **SPEC-48** (review-scope exclusions)
   are archived until an adopter needs them.
 
-Indefinitely paused ideas live in
-[`archive/improvement-plans`](../../archive/improvement-plans/README.md): adaptive
+Indefinitely paused ideas are kept in git history only, in
+[`archive/improvement-plans` at v4.0.0](https://github.com/seanleecoder/code-tribunal/blob/v4.0.0/archive/improvement-plans/README.md): adaptive
 panel, standalone reducer, spend enforcement, issue-tracker integration,
 unanchored advisories and review-scope exclusions. They are not on the roadmap.
 
@@ -57,7 +57,7 @@ unanchored advisories and review-scope exclusions. They are not on the roadmap.
 | Run-health record (2026-10-16) | Grade and job rows only | No stored action, reasons, notes or critique coverage. The renderer derives the action line. |
 | State overflow (2026-10-16) | Fix the causes; do not shed | The SPEC-52 draft's shed ladder, backend-aware ceilings and shed provenance are not adopted. |
 | Marker `source=` (2026-10-19) | Permanently optional in the marker grammar | No longer written since 3.0.0. Threads that are never refreshed keep it indefinitely, so the reader stays. |
-| Dependency release age (2026-10-19) | No minimum release age | Renovate opens an update as soon as it is released, and manual refreshes take the latest release, including the `.pin` files. |
+| Dependency release age (2026-10-19) | No minimum release age | Updates take the latest release, including manual `.pin` refreshes. Since 2026-12-23 Renovate opens them [weekly](#simplification-decisions-2026-12-23), not as soon as they are released. |
 
 ## Post-3.1.1 decisions (2026-11-27)
 
@@ -80,6 +80,13 @@ unanchored advisories and review-scope exclusions. They are not on the roadmap.
 |---|---|---|
 | Cursor CLI in the public reviewer image | Remove it and pause the seat | The CLI is proprietary and has no confirmed redistribution licence. The seat stays registered, but prepare rejects a panel that selects it and the canary runs the other three ([ADR-0003](../decisions/0003-product-invariants-and-complexity-envelope.md#amendment-2026-12-23-cursor-seat-paused), COMPAT-015). The next release is a major version because it breaks deployments that select Cursor. |
 | Replacement | Wait for Grok Build to qualify | [PR #358](https://github.com/seanleecoder/code-tribunal/pull/358) holds the conditions. Review the pause on 2027-03-31: retire the seat, or fetch a pinned CLI at job time. |
+
+## Simplification decisions (2026-12-23)
+
+| Question | Decision | Consequence |
+|---|---|---|
+| Historical material on `main` | Delete | The `release/` notes, `archive/` plans, changelog before 3.0.0, finished runs in the consumer-projects page and the Cursor runtime probe are gone from `main`. Git history and `v4.0.0` hold them ([ADR-0004](../decisions/0004-simplified-release-process.md) decision 5). |
+| Renovate cadence | One grouped pull request a week | Renovate groups updates on Monday mornings (UTC). Major updates get their own grouped pull request, and known vulnerabilities in direct npm and Python dependencies are fixed at once. One bad update blocks its group. |
 
 ## Repository-tool health decisions (2026-11-26)
 
@@ -105,7 +112,7 @@ unanchored advisories and review-scope exclusions. They are not on the roadmap.
 |---|---|---|
 | Simplification review text | Delete; keep only open rows | `SIMPLIFICATION_REVIEW.md` is deleted and the audit README lists S08, S13, S18, S19, X01 and the rejected or deferred calls. |
 | This index | Keep live decisions only | Rows about shipped work and the completed release sequence are removed; git history holds them. |
-| Legacy implementation spec and 1.0.0 walkthrough | Delete both | Neither describes the current product. The six paused plans stay under `archive/`. |
+| Legacy implementation spec and 1.0.0 walkthrough | Delete both | Neither describes the current product. The six paused plans stayed under `archive/` until 2026-12-23. |
 | COMPAT-010 | Close now | 2.1.x publication retry has ended: `v2.1.0` is published and only the latest release is supported. The code path, its tests and the register row go in a separate release-tooling pull request. |
 | 3.0 upgrade material | Consolidate in `operations.md` | One "Upgrades and rollbacks" section held it until COMPAT-009 closed after 3.1.1; it now points at the 3.1.1 documentation, and install guides link there. The configuration key migration stays in `configuration.md`, where runtime errors point. |
 | Shipped-change narrative | Condense to the current contract | `architecture.md` and the artifacts reference state invariants without staging rationale or version deltas. |

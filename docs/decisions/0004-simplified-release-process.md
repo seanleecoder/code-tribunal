@@ -1,6 +1,7 @@
 # ADR-0004 — Simplified release process and installation direction
 
-- **Status:** Accepted on 2026-10-18. Decision 9 amended on 2026-10-18, 2026-12-12 and 2026-12-23.
+- **Status:** Accepted on 2026-10-18. Decision 5 amended on 2026-12-23. Decision 9
+  amended on 2026-10-18, 2026-12-12 and 2026-12-23.
 - **Date:** 2026-10-14
 - **Decision:** Simplification audit S01, with N01 (supply-chain pins) and N03 (GitHub
   installation)
@@ -127,6 +128,11 @@ release pull-request review takes over the semantic part.
 
 ### 5. Assets and notes
 
+> **Amendment (2026-12-23) — historical notes leave `main`.** The frozen
+> `release/<version>.md` notes for 1.0.0-rc.1 to 2.0.3 are deleted from `main`.
+> Each stays at its own tag, and published releases are unchanged. The link
+> check's exclusion for them is deleted too.
+
 - **Assets:** releases carry none. No new artifact family is created.
 - **Release body:** the CHANGELOG section for the version, followed by a generated
   identity block. The block contains R, P, both digest refs, the canary and publish
@@ -242,7 +248,7 @@ the caller repository and caller `env` is not inherited; the installation guide
 links those rules and describes named secrets when inheritance is unavailable.
 The canary copies the candidate reusable workflow and its caller to the demo,
 so both panel and lifecycle run through `workflow_call`. The retained
-[3.0 cutover acceptance](../evidence/CONSUMER-PROJECTS.md#exact-pair-30-cutover-acceptance)
+[3.0 cutover acceptance](https://github.com/seanleecoder/code-tribunal/blob/v4.0.0/docs/evidence/CONSUMER-PROJECTS.md#exact-pair-30-cutover-acceptance)
 records external SHA-pinned caller checks. The live fork-skip check remains a
 [carried coverage gap](../evidence/RUNBOOK.md#carried-coverage-gaps).
 

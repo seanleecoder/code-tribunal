@@ -164,7 +164,7 @@ release instead.
 ## Release pull-request checklist
 
 The one-time 3.0.0 cutovers are recorded in the retained
-[exact-pair acceptance](../evidence/CONSUMER-PROJECTS.md#exact-pair-30-cutover-acceptance);
+[exact-pair acceptance](https://github.com/seanleecoder/code-tribunal/blob/v4.0.0/docs/evidence/CONSUMER-PROJECTS.md#exact-pair-30-cutover-acceptance);
 upgrades from older releases follow the
 [3.0 upgrade](../operations.md#upgrade-to-30) and platform installation guides.
 
@@ -257,8 +257,8 @@ That is an account-level action and is not automated here.
 ## Releases before 2.1.0
 
 Releases up to 2.0.3 carry a release manifest and checksum asset, a
-`Release-manifest-sha256` tag trailer, and frozen `release/<version>.md` notes.
-They are left as published. Validate a historical manifest with the tooling at its
+`Release-manifest-sha256` tag trailer, and `release/<version>.md` notes at
+their tags. They are left as published. Validate a historical manifest with the tooling at its
 own tag:
 
 ```bash

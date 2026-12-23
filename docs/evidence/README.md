@@ -17,9 +17,10 @@ From 2.1.0, a release is traced by its signed tag and the canary run its release
 body cites, together with that run's verdicts; see the
 [release process](../development/release-process.md).
 
-Releases up to 2.0.3 used generated evidence records. Their notes are under
-[`release/`](../../release/), and their records stay at each tag, for example
-[`v2.0.3:docs/evidence/`](https://github.com/seanleecoder/code-tribunal/tree/v2.0.3/docs/evidence).
+Releases up to 2.0.3 used generated evidence records. Their notes and records stay
+at each tag, for example
+[`v2.0.3:release/`](https://github.com/seanleecoder/code-tribunal/tree/v2.0.3/release)
+and [`v2.0.3:docs/evidence/`](https://github.com/seanleecoder/code-tribunal/tree/v2.0.3/docs/evidence).
 
 ## Live versus regression coverage
 
