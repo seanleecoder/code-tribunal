@@ -14,9 +14,19 @@ versioning.
   and prepare fails when a panel selects it. Before upgrading, remove `cursor` from
   `AI_REVIEW_REVIEWERS` and from any custom YAML that enables it; at least three
   seats must stay enabled.
+- The reviewer image no longer contains the bubblewrap binary bundled with Codex.
+  The Codex reviewer has no shell tool, so nothing used it.
+
+### Added
+
+- The reviewer image ships licence texts and third-party notices for Claude Code,
+  Codex, ripgrep and OpenCode in `/opt/ai-review/licenses`. Both images ship Code
+  Tribunal's own licence as `/opt/ai-review/LICENSE`.
 
 ### Changed
 
+- The reviewer image keeps Claude Code's npm packages exactly as installed. It
+  previously removed the platform package that holds the same binary.
 - The Candidate Canary and `make demo-preflight` use every seat that is not paused:
   Claude, Codex and OpenCode. They no longer need `CURSOR_API_KEY`. The
   `hostile` campaign still checks that a retained key is withheld.

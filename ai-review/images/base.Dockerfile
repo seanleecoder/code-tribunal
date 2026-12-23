@@ -19,6 +19,7 @@ RUN --mount=type=bind,source=ai-review/images/python-constraints.txt,target=/tmp
       --constraint /tmp/python-constraints.txt \
       jsonschema PyYAML requests
 
+COPY LICENSE /opt/ai-review/LICENSE
 COPY ai-review/adapters /opt/ai-review/adapters
 COPY ai-review/config /opt/ai-review/config
 COPY ai-review/prompts /opt/ai-review/prompts

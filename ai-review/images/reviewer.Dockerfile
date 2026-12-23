@@ -7,20 +7,21 @@ ARG CODEX_VENDOR
 WORKDIR /opt/ai-review/reviewer-clis
 COPY ai-review/images/package.json ai-review/images/package-lock.json ./
 
-# Install and prune in one layer: pruning in a later layer makes the final COPY
-# materialise the postinstall hardlinks (claude.exe, opencode.exe) as second copies.
-# After postinstall both are self-contained native binaries, so the platform packages
-# they were linked from, and OpenCode's second x64 variant, are redundant. Codex's
-# voice runtime is unused. Keep its code-mode host: model metadata can require
+# Claude Code is proprietary, so nothing is removed from its packages.
+# After postinstall opencode.exe is a self-contained native binary, so the platform
+# package it was linked from, and OpenCode's second x64 variant, are redundant.
+# Codex's voice runtime is unused, and so is its bundled bubblewrap: the reviewer has
+# no shell tool to sandbox. Keep its code-mode host: model metadata can require
 # code mode even when `features list` reports code_mode=false. The image's real
 # tool-call probe, rather than a feature flag or --version, verifies this path.
+# A change here must be stated in licenses/THIRD_PARTY_NOTICES.md.
 RUN set -eu; \
     npm ci --omit=dev; \
     npm cache clean --force; \
     nm=node_modules; \
     cx="$nm/$CODEX_VENDOR"; \
-    rm -r "$nm"/@anthropic-ai/claude-code-linux-* "$nm"/@opencode/cli-linux-*; \
-    rm -r "$cx/codex-resources/voice"
+    rm -r "$nm"/@opencode/cli-linux-*; \
+    rm -r "$cx/codex-resources/voice" "$cx/codex-resources/bwrap"
 
 FROM ${AI_REVIEW_BASE_IMAGE}
 
@@ -29,16 +30,24 @@ ARG CODEX_NPM_PACKAGE=@openai/codex
 ARG OPENCODE_NPM_PACKAGE=@opencode/cli
 ARG CODEX_VENDOR
 
+# Licence texts and notices for the third-party software installed below.
+COPY ai-review/images/licenses /opt/ai-review/licenses
+
 # No Node runtime ships: claude and opencode are native executables and codex is
 # launched natively below.
-COPY --from=reviewer-clis /opt/ai-review/reviewer-clis/node_modules /usr/local/lib/node_modules
-
+#
+# Copy with `cp -a`, not COPY: Claude's postinstall hard-links claude.exe to the binary
+# in its platform package, and COPY would write that 326 MB file twice.
+#
 # Link each CLI's declared npm bin, refusing any target that is not a native ELF
 # executable: with no node in the image, a JS entry point would be a broken CLI.
 # Codex's declared bin is the codex.js launcher, so it becomes an exec shim that sets
 # the environment codex.js sets and runs the entrypoint codex-package.json declares.
-RUN set -eu; \
+RUN --mount=type=bind,from=reviewer-clis,source=/opt/ai-review/reviewer-clis/node_modules,target=/tmp/reviewer-clis \
+    set -eu; \
     nm=/usr/local/lib/node_modules; \
+    mkdir -p "$nm"; \
+    cp -a /tmp/reviewer-clis/. "$nm/"; \
     json_get() { python3 -c 'import functools, json, sys; print(functools.reduce(lambda v, k: v[k], sys.argv[2:], json.load(open(sys.argv[1], encoding="utf-8"))))' "$@"; }; \
     require_elf() { test "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" = 7f454c46 \
       || { echo "$1 is not a native executable" >&2; exit 1; }; }; \

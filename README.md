@@ -122,4 +122,7 @@ the private reporting process in [SECURITY.md](SECURITY.md).
 
 ## License
 
-Code Tribunal is licensed under the terms in [LICENSE](LICENSE).
+Code Tribunal is licensed under the terms in [LICENSE](LICENSE). That licence does
+not cover the third-party CLIs in the reviewer image. Claude Code is proprietary and
+subject to Anthropic's terms; Codex, OpenCode and ripgrep are open source under their
+own licences. See the [third-party notices](ai-review/images/licenses/THIRD_PARTY_NOTICES.md).
