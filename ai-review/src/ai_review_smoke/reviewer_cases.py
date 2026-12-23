@@ -31,6 +31,7 @@ from .manifest import PACKAGED_FIXTURES, PINNED_CLIS
 # Generous relative to a mock run, which does no network I/O, but bounded so a
 # hung CLI fails the preflight instead of the job's own wall clock.
 _STEP_TIMEOUT_SECONDS = 300
+_NODE_MODULES = Path("/usr/local/lib/node_modules")
 
 
 def _fixture(kind: str) -> str:
@@ -172,6 +173,34 @@ class PackagedReviewerImageTests(unittest.TestCase):
                     0,
                     f"{cli} --version failed:\n{completed.stdout}\n{completed.stderr}",
                 )
+
+    def test_third_party_licence_texts_ship(self) -> None:
+        licenses = trusted_runtime_root() / "licenses"
+        self.assertTrue((licenses / "THIRD_PARTY_NOTICES.md").is_file())
+        for component in ("codex", "ripgrep", "opencode"):
+            with self.subTest(component=component):
+                texts = list((licenses / component).glob("LICENSE*"))
+                self.assertTrue(texts, f"no licence text for {component}")
+
+    def test_claude_code_ships_as_npm_installs_it(self) -> None:
+        """Both packages with their licences, and one copy of the linked binary."""
+        packages = _NODE_MODULES / "@anthropic-ai"
+        self.assertEqual(
+            sorted(path.name for path in packages.iterdir()),
+            ["claude-code", "claude-code-linux-x64"],
+        )
+        for package in packages.iterdir():
+            self.assertTrue((package / "LICENSE.md").read_text(encoding="utf-8").strip())
+        self.assertTrue(
+            os.path.samefile(
+                packages / "claude-code" / "bin" / "claude.exe",
+                packages / "claude-code-linux-x64" / "claude",
+            ),
+            "the image stores the Claude Code binary twice",
+        )
+
+    def test_the_bundled_bubblewrap_does_not_ship(self) -> None:
+        self.assertEqual(list((_NODE_MODULES / "@openai").rglob("bwrap")), [])
 
     def test_local_mock_review_validates_every_seats_batch(self) -> None:
         for seat in self.seats:

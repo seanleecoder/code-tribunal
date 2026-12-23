@@ -9,6 +9,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _PUBLISH_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "publish-ai-review-images.yml"
 _AI_REVIEW_ROOT = Path(__file__).resolve().parents[2]
 _BASE_DOCKERFILE = _AI_REVIEW_ROOT / "images" / "base.Dockerfile"
+_LICENSES = _AI_REVIEW_ROOT / "images" / "licenses"
 
 
 class RuntimeDistributionContractTests(unittest.TestCase):
@@ -83,6 +84,7 @@ class RepositoryDistributionContractTests(unittest.TestCase):
         self.assertEqual(
             re.findall(r"(?m)^COPY\s+(\S+)\s", dockerfile),
             [
+                "LICENSE",
                 "ai-review/adapters",
                 "ai-review/config",
                 "ai-review/prompts",
@@ -93,6 +95,34 @@ class RepositoryDistributionContractTests(unittest.TestCase):
                 "ai-review/src/ai_review_smoke",
             ],
         )
+
+    def test_notices_name_every_shipped_licence_text(self) -> None:
+        notices = _LICENSES / "THIRD_PARTY_NOTICES.md"
+        named = set(re.findall(r"\]\((?!https?:)([^)]+)\)", notices.read_text(encoding="utf-8")))
+        texts = {path for path in _LICENSES.rglob("*") if path.is_file() and path != notices}
+        # Spelled out, so that removing a text together with its link still fails.
+        expected = {
+            "codex/LICENSE",
+            "codex/LICENSE-ratatui",
+            "codex/LICENSE-rusty_v8",
+            "codex/LICENSE-v8",
+            "codex/LICENSE-wezterm",
+            "codex/NOTICE",
+            "opencode/LGPL-2.0",
+            "opencode/LGPL-2.1",
+            "opencode/LICENSE",
+            "opencode/LICENSE-bun",
+            "opencode/MIT-template",
+            "ripgrep/COPYING-jemalloc",
+            "ripgrep/LICENCE-pcre2",
+            "ripgrep/LICENSE-MIT",
+            "ripgrep/LICENSE-sljit",
+        }
+
+        self.assertEqual(named, expected)
+        self.assertEqual({path.relative_to(_LICENSES).as_posix() for path in texts}, expected)
+        for path in texts:
+            self.assertTrue(path.read_text(encoding="utf-8").strip(), f"{path} is empty")
 
     def test_container_ships_fixtures_and_only_the_packaged_smoke_suite(self) -> None:
         """The product test suite never ships; exactly one test-shaped thing does.
