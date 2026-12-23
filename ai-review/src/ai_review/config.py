@@ -10,7 +10,13 @@ from typing import Any, get_args, get_type_hints
 from .anchors import is_sha256
 from .canary_repo_read import CANARY_REVIEW_ENV
 from .canonical import stable_json_hash
-from .reviewers import REVIEWER_IDS, REVIEWERS, trusted_runtime_root
+from .reviewers import (
+    ACTIVE_REVIEWERS,
+    PAUSED_REVIEWERS,
+    REVIEWER_IDS,
+    REVIEWERS,
+    trusted_runtime_root,
+)
 
 
 class ConfigError(ValueError):
@@ -375,7 +381,16 @@ def load_config(path: str | Path) -> ReviewConfig:
     path = Path(path)
     config = _with_reviewer_defaults(load_yaml_subset(path.read_text(encoding="utf-8")))
     apply_env_overrides(config)
-    return validate_config(config)
+    resolved = validate_config(config)
+    # Checked where prepare resolves policy, so it covers the YAML and the roster
+    # variable. Later stages consume the prepared document.
+    if paused := sorted(PAUSED_REVIEWERS & set(enabled_reviewers(resolved))):
+        raise ConfigError(
+            f"reviewers {paused} are paused because the reviewer image does not contain "
+            f"their CLI; select at least {_MINIMUM_PANEL_REVIEWERS} of "
+            f"{list(ACTIVE_REVIEWERS)} with AI_REVIEW_REVIEWERS or reviewers.<name>.enabled"
+        )
+    return resolved
 
 
 def enabled_reviewers(config: ReviewConfig) -> dict[str, ReviewerConfig]:

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 from ai_review.adapter_runner import _EXIT_ERROR
-from ai_review.config import effective_config_digest, load_config
+from ai_review.config import effective_config_digest
 from ai_review.schema import finalize_finding_batch, load_json_file, write_canonical_json
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -21,6 +21,8 @@ from support.adapter_inputs import (  # noqa: E402
     run_prepared_adapter,
     write_adapter_input_bundle,
 )
+
+from tests.support.paused_seats import load_config_allowing_paused
 
 _REPO_CONFIG = Path(__file__).resolve().parents[2] / "config" / "review.yaml"
 _SHIPPED = yaml.safe_load(_REPO_CONFIG.read_text(encoding="utf-8"))["reviewers"]
@@ -353,7 +355,7 @@ for event in [
 
                     finding = _finding(1, "major", "Validate")
                     finding["location"]["path"] = "src/reviewed.py"
-                    config = load_config(_REPO_CONFIG)
+                    config = load_config_allowing_paused(_REPO_CONFIG)
                     write_canonical_json(
                         output_dir / "findings" / f"{reviewer}.json",
                         finalize_finding_batch(

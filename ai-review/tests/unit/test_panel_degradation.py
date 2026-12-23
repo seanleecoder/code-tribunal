@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from ai_review.config import effective_config_binding, effective_config_digest, load_config
+from ai_review.config import effective_config_binding, effective_config_digest
 from ai_review.consensus import cli
 from ai_review.schema import (
     batch_quality_fields,
@@ -17,8 +17,10 @@ from ai_review.schema import (
     write_canonical_json,
 )
 
+from tests.support.paused_seats import load_config_allowing_paused
+
 _REPO_CONFIG = Path(__file__).resolve().parents[2] / "config" / "review.yaml"
-_CONFIG = load_config(_REPO_CONFIG)
+_CONFIG = load_config_allowing_paused(_REPO_CONFIG)
 _CONFIG_DIGEST = effective_config_digest(_CONFIG)
 
 _DIFF = "\n".join(
@@ -176,7 +178,7 @@ class PanelDegradationTests(unittest.TestCase):
         roster = "codex,opencode,cursor"
         seats = ("codex", "cursor", "opencode")
         with mock.patch.dict("os.environ", {"AI_REVIEW_REVIEWERS": roster}):
-            config = load_config(_REPO_CONFIG)
+            config = load_config_allowing_paused(_REPO_CONFIG)
             digest = effective_config_digest(config)
             manifest = {**_MANIFEST, **effective_config_binding(config)}
 

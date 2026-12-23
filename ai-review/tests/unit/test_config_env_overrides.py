@@ -18,7 +18,9 @@ from ai_review.config import (
     load_config,
     validate_config,
 )
-from ai_review.reviewers import REVIEWERS, trusted_runtime_root
+from ai_review.reviewers import ACTIVE_REVIEWERS, REVIEWERS, trusted_runtime_root
+
+from tests.support.paused_seats import load_config_allowing_paused
 
 _REPO_CONFIG = trusted_runtime_root() / "config" / "review.yaml"
 
@@ -76,7 +78,7 @@ def test_prepare_roster_selects_any_three_seats(tmp_path, excluded):
     path.write_text(f"schema_version: {CONFIG_SCHEMA_VERSION}\n")
     roster = ",".join(name for name in REVIEWERS if name != excluded)
     with mock.patch.dict("os.environ", {"AI_REVIEW_REVIEWERS": roster}, clear=True):
-        config = load_config(path)
+        config = load_config_allowing_paused(path)
     assert set(enabled_reviewers(config)) == set(REVIEWERS) - {excluded}
 
 
@@ -91,11 +93,37 @@ def test_invalid_rosters_fail(roster):
         load_config(_REPO_CONFIG)
 
 
-@pytest.mark.parametrize("roster", ["", "  ", ",".join(REVIEWERS)])
+@pytest.mark.parametrize("roster", ["", "  ", ",".join(ACTIVE_REVIEWERS)])
 def test_default_and_full_rosters(roster):
     with mock.patch.dict("os.environ", {"AI_REVIEW_REVIEWERS": roster}, clear=True):
         config = load_config(_REPO_CONFIG)
-    assert len(enabled_reviewers(config)) == (4 if roster.strip() else 3)
+    assert tuple(enabled_reviewers(config)) == ACTIVE_REVIEWERS
+
+
+@pytest.mark.parametrize("roster", ["claude,codex,cursor", ",".join(REVIEWERS)])
+def test_roster_naming_a_paused_seat_fails_prepare(roster):
+    with (
+        mock.patch.dict("os.environ", {"AI_REVIEW_REVIEWERS": roster}, clear=True),
+        pytest.raises(ConfigError, match=r"\['cursor'\] are paused .* AI_REVIEW_REVIEWERS"),
+    ):
+        load_config(_REPO_CONFIG)
+
+
+def test_yaml_enabling_a_paused_seat_fails_unless_the_roster_omits_it(tmp_path):
+    path = tmp_path / "review.yaml"
+    path.write_text(
+        f"schema_version: {CONFIG_SCHEMA_VERSION}\nreviewers:\n  cursor:\n    enabled: true\n",
+        encoding="utf-8",
+    )
+    with (
+        mock.patch.dict("os.environ", {}, clear=True),
+        pytest.raises(ConfigError, match=r"\['cursor'\] are paused"),
+    ):
+        load_config(path)
+    with mock.patch.dict(
+        "os.environ", {"AI_REVIEW_REVIEWERS": ",".join(ACTIVE_REVIEWERS)}, clear=True
+    ):
+        assert tuple(enabled_reviewers(load_config(path))) == ACTIVE_REVIEWERS
 
 
 @pytest.mark.parametrize("effort", [None, "", "  ", "xhigh", "unset", " unset "])

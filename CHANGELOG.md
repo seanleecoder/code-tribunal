@@ -10,9 +10,19 @@ versioning.
 ### Removed
 
 - The reviewer image no longer contains the Cursor CLI, which is proprietary and
-  has no confirmed redistribution licence. The Cursor seat is paused: selecting it fails
-  that seat. Remove `cursor` from `AI_REVIEW_REVIEWERS` before upgrading; at least
-  three seats must stay enabled.
+  has no confirmed redistribution licence. **Breaking:** the Cursor seat is paused,
+  and prepare fails when a panel selects it. Before upgrading, remove `cursor` from
+  `AI_REVIEW_REVIEWERS` and from any custom YAML that enables it; at least three
+  seats must stay enabled.
+
+### Changed
+
+- The Candidate Canary and `make demo-preflight` use every seat that is not paused:
+  Claude, Codex and OpenCode. They no longer need `CURSOR_API_KEY`. The
+  `hostile` campaign still checks that a retained key is withheld.
+- `make demo-preflight` requires every stored GitLab credential, including a retained
+  `CURSOR_API_KEY`, to be protected and masked at every environment scope. It
+  previously checked only the `*` scope.
 
 ## [3.1.3] - 2026-12-22
 

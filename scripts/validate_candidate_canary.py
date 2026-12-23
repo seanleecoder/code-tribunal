@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ai_review.canary_repo_read import WITNESSED_REVIEWERS, read_witness, witness_path
-from ai_review.reviewers import REVIEWERS
+from ai_review.reviewers import ACTIVE_REVIEWERS
 from ai_review.schema import (
     batch_usable,
     load_json_file,
@@ -92,7 +92,7 @@ def validate_run(
 ) -> dict[str, Any]:
     manifest = load_json_file(inputs / "manifest.json")
     seats: dict[str, dict[str, Any]] = {}
-    for reviewer in REVIEWERS:
+    for reviewer in ACTIVE_REVIEWERS:
         finding_batch = _load(output / "findings" / f"{reviewer}.json", "finding_batch.schema.json")
         critique_batch = _load(
             output / "critiques" / f"{reviewer}.json", "critique_batch.schema.json"
@@ -125,7 +125,7 @@ def validate_run(
 
     consensus = _load(output / "consensus" / "consensus.json", "consensus.schema.json")
     post = _load(output / "post" / "post_result.json", "post_result.schema.json")
-    expected = set(REVIEWERS)
+    expected = set(ACTIVE_REVIEWERS)
     if consensus.get("panel_status") != "full":
         raise CanaryValidationError(f"{platform} panel_status is not full")
     if set(consensus.get("successful_reviewers", [])) != expected:
@@ -149,8 +149,8 @@ def validate_run(
         if witness != expected_witness or witness["observed"] is not True:
             raise CanaryValidationError(f"{platform} {reviewer} repository read was not verified")
         seats[reviewer]["review"]["repository_read"] = True
-    # Cursor's text output carries no tool telemetry to witness (SPEC-69).
-    for reviewer in set(REVIEWERS) - set(WITNESSED_REVIEWERS):
+    # A seat whose output carries no tool telemetry has nothing to witness (SPEC-69).
+    for reviewer in set(ACTIVE_REVIEWERS) - set(WITNESSED_REVIEWERS):
         seats[reviewer]["review"]["repository_read"] = "unverified"
 
     return {

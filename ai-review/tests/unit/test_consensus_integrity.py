@@ -10,7 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from ai_review.config import effective_config_digest, load_config
+from ai_review.config import effective_config_digest
 from ai_review.consensus import (
     ConsensusIntegrityError,
     cli,
@@ -24,6 +24,8 @@ from .test_consensus_groups import _batch, _finding
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support.config_yaml import config_tail, panel_filler  # noqa: E402
+
+from tests.support.paused_seats import load_config_allowing_paused
 
 
 class ConsensusIntegrityTests(unittest.TestCase):
@@ -56,7 +58,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config_path = self._mini_config(root)
-            config = load_config(config_path)
+            config = load_config_allowing_paused(config_path)
             digest = effective_config_digest(config)
             manifest = _manifest_for_config(config, run_id="run-1")
             good = _batch("claude", _finding("claude", "1" * 64, "major"))
@@ -101,7 +103,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
     def test_non_success_wrong_digest_fails_integrity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            config = load_config(self._mini_config(root))
+            config = load_config_allowing_paused(self._mini_config(root))
             digest = effective_config_digest(config)
             manifest = _manifest_for_config(config, run_id="run-1")
             timeout = empty_finding_batch(
@@ -123,7 +125,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
     def test_manifest_missing_digest_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            config = load_config(self._mini_config(root))
+            config = load_config_allowing_paused(self._mini_config(root))
             manifest = _manifest_for_config(config, run_id="run-1")
             del manifest["effective_config_sha256"]
             with self.assertRaises(ConsensusIntegrityError) as ctx:
@@ -139,7 +141,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config_path = self._mini_config(root)
-            config = load_config(config_path)
+            config = load_config_allowing_paused(config_path)
             digest = effective_config_digest(config)
             input_dir = root / "inputs"
             findings_dir = root / "findings"
@@ -202,7 +204,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config_path = self._mini_config(root)
-            config = load_config(config_path)
+            config = load_config_allowing_paused(config_path)
             input_dir = root / "inputs"
             findings_dir = root / "findings"
             for path in (input_dir, findings_dir):
@@ -256,7 +258,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            config = load_config(config_path)
+            config = load_config_allowing_paused(config_path)
             digest = effective_config_digest(config)
             input_dir = root / "inputs"
             findings_a = root / "findings-a"
@@ -295,7 +297,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
     def test_effective_config_digest_changes_when_max_findings_changes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            config = load_config(self._mini_config(root))
+            config = load_config_allowing_paused(self._mini_config(root))
             modified = replace(
                 config,
                 reviewers={
@@ -311,7 +313,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
     def test_manifest_missing_or_empty_run_id_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            config = load_config(self._mini_config(root))
+            config = load_config_allowing_paused(self._mini_config(root))
             base = _manifest_for_config(config, run_id="run-1")
             for run_id in (None, "", "   "):
                 with self.subTest(run_id=run_id):
@@ -332,7 +334,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
     def test_duplicate_and_empty_critic_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            config = load_config(self._mini_config(root))
+            config = load_config_allowing_paused(self._mini_config(root))
             digest = effective_config_digest(config)
             manifest = _manifest_for_config(config, run_id="run-1")
             batch = _batch("claude", _finding("claude", "1" * 64, "major"))
@@ -378,7 +380,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config_path = self._mini_config(root)
-            config = load_config(config_path)
+            config = load_config_allowing_paused(config_path)
             digest = effective_config_digest(config)
             input_dir = root / "inputs"
             findings_dir = root / "findings"
@@ -430,7 +432,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config_path = self._mini_config(root)
-            config = load_config(config_path)
+            config = load_config_allowing_paused(config_path)
             digest = effective_config_digest(config)
             input_dir = root / "inputs"
             findings_dir = root / "findings"
@@ -473,7 +475,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config_path = self._mini_config(root)
-            config = load_config(config_path)
+            config = load_config_allowing_paused(config_path)
             digest = effective_config_digest(config)
             input_dir = root / "inputs"
             findings_dir = root / "findings"
@@ -525,7 +527,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config_path = self._mini_config(root)
-            config = load_config(config_path)
+            config = load_config_allowing_paused(config_path)
             digest = effective_config_digest(config)
             input_dir = root / "inputs"
             findings_dir = root / "findings"
@@ -589,7 +591,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config_path = self._mini_config(root)
-            config = load_config(config_path)
+            config = load_config_allowing_paused(config_path)
             digest = effective_config_digest(config)
             for label in ("manifest", "findings", "critiques"):
                 with self.subTest(label=label):
@@ -649,7 +651,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config_path = self._mini_config(root)
-            config = load_config(config_path)
+            config = load_config_allowing_paused(config_path)
             digest = effective_config_digest(config)
             for label, critique in (
                 (
@@ -752,7 +754,7 @@ class ConsensusIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config_path = self._mini_config(root)
-            config = load_config(config_path)
+            config = load_config_allowing_paused(config_path)
             digest = effective_config_digest(config)
             input_dir = root / "inputs"
             findings_dir = root / "findings"

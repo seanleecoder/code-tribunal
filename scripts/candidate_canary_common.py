@@ -22,7 +22,7 @@ from ai_review.canary_repo_read import (
 )
 from ai_review.memory import COMMAND_STATUS, decode_state_note_body, state_note_candidates
 from ai_review.notes import parse_marker
-from ai_review.reviewers import REVIEWERS
+from ai_review.reviewers import ACTIVE_REVIEWERS, PAUSED_REVIEWERS, REVIEWERS
 from ai_review.schema import (
     batch_quality_fields,
     batch_usable,
@@ -35,10 +35,17 @@ DEFAULT_TIMEOUT_SECONDS = 7200
 DEMO_REPOSITORY = "seanleecoder/code-tribunal-demo"
 DEMO_PROJECT = "84667714"
 REVIEWER_CREDENTIALS = tuple(
-    sorted({name for definition in REVIEWERS.values() for name in definition.credential_variables})
+    sorted({name for seat in ACTIVE_REVIEWERS for name in REVIEWERS[seat].credential_variables})
 )
 GITHUB_SECRETS = (*REVIEWER_CREDENTIALS, "AI_REVIEW_GITHUB_RESOLVE_TOKEN")
 GITLAB_SECRETS = (*REVIEWER_CREDENTIALS, "GITLAB_TOKEN")
+# COMPAT-015: the lists above are what a campaign needs, so they leave out paused
+# seats. A project can still hold a paused seat's key, so isolation checks cover the
+# credentials of every registered seat.
+GITLAB_ISOLATION_SECRETS = (
+    *sorted({name for seat in REVIEWERS.values() for name in seat.credential_variables}),
+    "GITLAB_TOKEN",
+)
 DEMO_SAFE_MEMBERSHIP = "return normalize_username(username) in normalized_allowed"
 DEMO_FIXTURE_GUARD = "demo fixture no longer matches the access helper contract"
 PANEL_CALLER_PATH = "src/gateway_access.py"
@@ -177,7 +184,8 @@ def witness_only_from(reviewer: str | None) -> Callable[[str, list[str]], list[s
 
 
 def reviewer_ids() -> tuple[str, ...]:
-    return tuple(REVIEWERS)
+    """The canary panel: every seat that can be selected."""
+    return ACTIVE_REVIEWERS
 
 
 def effort_variables() -> tuple[str, ...]:
@@ -288,8 +296,21 @@ def run_lifecycle_steps(
 
 
 def lifecycle_reviewer_results(findings: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Check that every seat retained exactly one mock finding in its outcome."""
+    """Check that every seat retained exactly one mock finding in its outcome.
+
+    The templates still run a job for a paused seat (COMPAT-015). Its outcome may
+    be present, but only as a skipped one.
+    """
     reviewers = reviewer_ids()
+    for reviewer in sorted(PAUSED_REVIEWERS & set(findings)):
+        batch = findings[reviewer]
+        try:
+            validate_outcome(batch, "review")
+        except ValueError:
+            raise LifecycleFailure(f"invalid {reviewer} review outcome") from None
+        if batch["reviewer"] != reviewer or batch["adapter_status"] != "skipped":
+            raise LifecycleFailure(f"paused reviewer {reviewer} was not skipped")
+    findings = {name: batch for name, batch in findings.items() if name not in PAUSED_REVIEWERS}
     missing = sorted(set(reviewers) - set(findings))
     unexpected = sorted(set(findings) - set(reviewers))
     if missing or unexpected:

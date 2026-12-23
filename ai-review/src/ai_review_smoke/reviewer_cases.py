@@ -8,9 +8,8 @@ running.
 The pipeline runs once in :meth:`PackagedReviewerImageTests.setUpClass` and each
 case asserts one property of its artifacts. Two of the properties are additions
 rather than reorganizations of the previous inline shell: the critique stage,
-which no preflight exercised, and the cursor seat, which was absent from the
-``for reviewer in claude codex opencode`` loop. The runs are mocked, so the cursor
-seat needs no CLI; the image does not ship one.
+which no preflight exercised, and a panel taken from the registry's active seats
+rather than a hard-coded list.
 """
 
 from __future__ import annotations
@@ -53,15 +52,15 @@ class PackagedReviewerImageTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        from ai_review.reviewers import REVIEWER_IDS
+        from ai_review.reviewers import ACTIVE_REVIEWERS
 
         root = trusted_runtime_root()
-        cls.seats = tuple(sorted(REVIEWER_IDS))
+        cls.seats = tuple(sorted(ACTIVE_REVIEWERS))
         cls._workspace = Path(tempfile.mkdtemp(prefix="ai-review-packaged-smoke."))
         input_dir = cls._workspace / "inputs"
         cls.output_dir = cls._workspace / "out"
-        # The shipped roster leaves cursor off, so name every seat explicitly:
-        # the preflight must prove the runner handles all registered seats.
+        # Name every active seat explicitly: the preflight must prove the runner
+        # handles all of them, whatever the shipped roster enables.
         # The one blind critique round is unconditional. Everything else uses
         # the shipped configuration an install receives.
         cls._env = {

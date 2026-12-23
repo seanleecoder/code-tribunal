@@ -50,10 +50,9 @@ candidate-pinned reusable workflow, independently of this resting deployment.
   variables for every seat, set to the shipped defaults as of 3.1.0. When a
   release changes a default, update them before the canary; canaries clear
   effort variables but retain model variables.
-  The roster variable must include `cursor`: the canonical workflow reads it before exposing
-  `CURSOR_API_KEY`. Keep this four-seat resting roster for `make demo-preflight`;
-  scope an exact three-seat default smoke to its temporary workflow, then rerun
-  preflight after cleanup. Retired variables such as the per-seat
+  That roster is the 3.1.x state. Cursor is paused in later images, so before the next
+  candidate canary set the variable to `claude, codex, opencode` on both consumers;
+  `make demo-preflight` fails until then. Retired variables such as the per-seat
   `AI_REVIEW_*_ENABLED` flags and `AI_REVIEW_MERGE_GATE_ENABLED` are absent and
   must stay so: a current image fails at config load on any unknown `AI_REVIEW_`
   variable.

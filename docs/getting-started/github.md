@@ -92,7 +92,8 @@ normally report authorized users as `MEMBER` or `COLLABORATOR`, so configure the
 resolve token there for command authorization. Ordinary comments and state
 continue to use `GITHUB_TOKEN`.
 
-Cursor is off by default and [paused](../configuration.md#choosing-the-panel) in images after 3.1.3; see
+Cursor is off by default and [paused](../configuration.md#choosing-the-panel): selecting it
+with an image after 3.1.3 fails prepare. See
 [choosing the panel](../configuration.md#choosing-the-panel) before enabling it.
 
 Runtime reviewer and policy variables are listed in the

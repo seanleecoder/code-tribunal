@@ -151,9 +151,7 @@ jobs:
           # The reviewer scope of the image's own packaged smoke suite, again invoked
           # by module name. It replaces the inline mock-review shell that used to live
           # here and covers two properties that shell did not: the critique stage, and
-          # the cursor seat, which was absent from the
-          # `for reviewer in claude codex opencode` loop. The seats run mocked; this
-          # image does not ship the Cursor CLI.
+          # a panel taken from the registry's active seats.
           #
           # These cases are a separate scope from `base` because they need the pinned
           # CLIs, which only the reviewer tag has — one suite run against one tag

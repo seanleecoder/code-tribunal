@@ -142,6 +142,9 @@ released image, is refreshed in place. Use a
 
 ### Effort routes and the three-seat default smoke
 
+While Cursor is paused, the canary `panel` already runs the three default seats, so
+a separate three-seat smoke is not needed.
+
 A green canary `panel` proves every seat succeeded in review and critique, and
 consensus binds evidence to prepare's resolved configuration. It does not prove which model
 the provider served: a batch's `model` is copied from the configuration. The canary
@@ -156,7 +159,7 @@ route, such as a non-default effort; read each seat's effort from the prepare
 manifest's `effective_config`. For that run:
 
 - Select the roster only in that run's temporary workflow or template; keep the
-  demos' resting roster at four seats.
+  demos' resting roster at every seat that is not paused.
 - Leave model and effort overrides missing or blank so the shipped defaults apply,
   except for the route under test. For a model that requires absent effort, see
   [effort inheritance and clearing](../configuration.md#effort-inheritance-and-clearing).
@@ -289,10 +292,10 @@ your own GitLab deployment, or for a fork-based variant.
 1. Open a merge request from an **unprotected** source branch or fork, and confirm
    through the branches API that its effective `protected` flag is false, including
    wildcard rules. Protected `OPENROUTER_API_KEY` and `GITLAB_TOKEN` must be
-   withheld, prepare must fail closed with every later stage skipped, and no input
-   file may be uploaded. Accept an empty archive or one with only empty directories
-   under `inputs/`; any file, symlink, unexpected path or corrupt archive fails the
-   probe.
+   withheld, as must `CURSOR_API_KEY` if the project still holds it.
+   Prepare must fail closed with every later stage skipped, and no input file may be
+   uploaded. Accept an empty archive or one with only empty directories under
+   `inputs/`; any file, symlink, unexpected path or corrupt archive fails the probe.
 2. From a trusted checkout, audit the composition:
    `python scripts/pipeline_trust.py <consumer .gitlab-ci.yml> --template-project <org/template> --template-sha <sha>`.
 3. Attempt template or job replacement, trusted image and configuration overrides,

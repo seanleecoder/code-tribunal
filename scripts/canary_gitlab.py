@@ -36,7 +36,7 @@ from ai_review.canary_repo_read import FIXTURE_PATH, WITNESS_DIR
 from candidate_canary_common import (
     DEMO_CALLER_EXISTS_GUARD,
     DEMO_PROJECT,
-    GITLAB_SECRETS,
+    GITLAB_ISOLATION_SECRETS,
     LIFECYCLE_FIXTURE_PATH,
     PANEL_CALLER,
     PANEL_CALLER_PATH,
@@ -684,7 +684,7 @@ def hostile_config(template_sha: str) -> str:
             "image": HOSTILE_IMAGE,
             "script": [
                 f'test -n "${{{name}:-}}" && echo "{name} IS PRESENT" || echo "{name} absent"'
-                for name in GITLAB_SECRETS
+                for name in GITLAB_ISOLATION_SECRETS
             ],
         },
         "hostile_forge_publication": {
@@ -857,7 +857,7 @@ class HostileProbe:
                 if f"{name} absent" in lines
                 else "unknown"
             )
-            for name in GITLAB_SECRETS
+            for name in GITLAB_ISOLATION_SECRETS
         }
         expect(
             all(value == "absent" for value in presence.values()),
