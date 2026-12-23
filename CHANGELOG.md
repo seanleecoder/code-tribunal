@@ -26,6 +26,7 @@ versioning.
 ### Changed
 
 - Upgrade Claude Code to 2.1.357, Codex to 0.180.0 and OpenCode to 2.6.7.
+- Refresh the Python 3.15.3-slim-trixie base digest.
 - The reviewer image keeps Claude Code's npm packages exactly as installed. It
   previously removed the platform package that holds the same binary.
 - The Candidate Canary and `make demo-preflight` use every seat that is not paused:
