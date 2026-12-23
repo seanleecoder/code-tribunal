@@ -7,6 +7,8 @@ versioning.
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-23
+
 ### Removed
 
 - The reviewer image no longer contains the Cursor CLI, which is proprietary and
@@ -35,6 +37,30 @@ versioning.
 - `make demo-preflight` requires every stored GitLab credential, including a retained
   `CURSOR_API_KEY`, to be protected and masked at every environment scope. It
   previously checked only the `*` scope.
+
+### Upgrade
+
+First remove `cursor` from `AI_REVIEW_REVIEWERS` and from any custom YAML that
+enables it, and keep at least three seats. `CURSOR_API_KEY` is no longer used and
+may be deleted; on GitLab, a retained key must stay protected and masked.
+
+Then take the base image, reviewer image and canonical template together: GitHub
+callers re-pin the reusable workflow to the release commit, and GitLab
+deployments copy `ai-review/ci/review.gitlab-ci.yml` from `v4.0.0` unchanged.
+Review state needs no migration from 3.x. A deployment that needs Cursor can stay
+on 3.1.3.
+
+### Known limitations
+
+The [third-party notices](ai-review/images/licenses/THIRD_PARTY_NOTICES.md) are not
+complete: several components embedded in Bun have no individual notice, and the
+smaller Rust and JavaScript libraries inside the CLIs are not listed. Claude Code
+is proprietary and ships unmodified under Anthropic's own terms.
+
+GitLab source snapshots are live-tested only on detached merge request pipelines.
+This release's canary is panel, lifecycle and hostile. The other
+[carried live-coverage gaps](docs/evidence/RUNBOOK.md#carried-coverage-gaps)
+remain, including fork-based platform checks.
 
 ## [3.1.3] - 2026-12-22
 

@@ -4,9 +4,9 @@
 variables:
   # Public GHCR images. Replace all three values together when bumping to a
   # newer published commit.
-  AI_REVIEW_BASE_IMAGE: "ghcr.io/seanleecoder/code-tribunal/ai-review-base:3.1-c91037965fb812d413065e8a287527a292812314@sha256:d8bcbcb78316b8a1656e66b8e1cebbaccc2c7b7bf2485655f26374c313458d91"
-  AI_REVIEW_REVIEWER_IMAGE: "ghcr.io/seanleecoder/code-tribunal/ai-review-reviewer:3.1-c91037965fb812d413065e8a287527a292812314@sha256:b0f5355bd65bd31b76aa9c5f000004b56d5a1df97c73d5af01db43a3cdd22240"
-  AI_REVIEW_TRUSTED_IMAGE_SHA: "c91037965fb812d413065e8a287527a292812314"
+  AI_REVIEW_BASE_IMAGE: "ghcr.io/seanleecoder/code-tribunal/ai-review-base:4.0-140193ef97dbd8489603304cc23369bc6fd727ac@sha256:719c45708391fa24abb09a0f77650f1750f57c08d1f86fb481b957c495966891"
+  AI_REVIEW_REVIEWER_IMAGE: "ghcr.io/seanleecoder/code-tribunal/ai-review-reviewer:4.0-140193ef97dbd8489603304cc23369bc6fd727ac@sha256:a41e9c88e40caeb8a4fe132c4c98508e7a4a0e15a8fa832b7ed0a94792f0be58"
+  AI_REVIEW_TRUSTED_IMAGE_SHA: "140193ef97dbd8489603304cc23369bc6fd727ac"
   AI_REVIEW_CONFIG: /opt/ai-review/config/review.yaml
   PYTHONPATH: /opt/ai-review/src
   # Prepare resolves model, effort, roster and posting-mode overrides once.
