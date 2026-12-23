@@ -4,8 +4,8 @@
 Renovate keeps these pins current but never rejects a mutable reference, and
 zizmor (scripts/check_workflow_pins.py) audits only GitHub Actions workflows.
 What remains here is project-specific: Dockerfile digests, the image pins shared
-by the GitHub and GitLab templates, and the lockfile and constraint usage in the
-Dockerfiles.
+by the GitHub and GitLab templates, the lockfile and constraint usage in the
+Dockerfiles, and the hand-maintained Grok candidate pin.
 
 Stdlib-only: the image publishing workflow runs this before any dependency install.
 """
@@ -27,6 +27,7 @@ GITLAB_REVIEW_TEMPLATE = ROOT / "ai-review/ci/review.gitlab-ci.yml"
 PACKAGE_JSON = IMAGES / "package.json"
 PYTHON_CONSTRAINTS = IMAGES / "python-constraints.txt"
 DEV_REQUIREMENTS = ROOT / "requirements-dev.txt"
+GROK_CLI_PIN = IMAGES / "grok-cli.pin"
 
 DIGEST = r"@sha256:[0-9a-f]{64}"
 IMAGE_PIN_KEYS = ("AI_REVIEW_BASE_IMAGE", "AI_REVIEW_REVIEWER_IMAGE", "AI_REVIEW_TRUSTED_IMAGE_SHA")
@@ -251,6 +252,24 @@ def _npm_issues(reviewer: str, package: dict[str, dict[str, str]]) -> list[str]:
     return issues
 
 
+def _cli_pin_issues(name: str, text: str) -> list[str]:
+    """Reject missing fields and placeholder digests in CLI download pins."""
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        key, separator, value = line.strip().partition("=")
+        if separator and not key.startswith("#"):
+            values[key] = value
+    issues = [
+        f"{name} missing {key}" for key in ("version", "url", "sha256") if not values.get(key)
+    ]
+    digest = values.get("sha256")
+    if digest and (not re.fullmatch(r"[0-9a-f]{64}", digest) or digest == "0" * 64):
+        issues.append(f"{name} sha256 must be a real lowercase SHA-256 digest")
+    if values.get("version") and values["version"] not in values.get("url", ""):
+        issues.append(f"{name} url must contain the pinned version")
+    return issues
+
+
 def issues() -> list[str]:
     base = _read(BASE_DOCKERFILE)
     reviewer = _read(REVIEWER_DOCKERFILE)
@@ -266,6 +285,7 @@ def issues() -> list[str]:
         *_exact_requirement_issues("requirements-dev.txt", _read(DEV_REQUIREMENTS), markers=True),
         *_pip_install_issues(base, constraints),
         *_npm_issues(reviewer, package),
+        *_cli_pin_issues(GROK_CLI_PIN.name, _read(GROK_CLI_PIN)),
     ]
 
 

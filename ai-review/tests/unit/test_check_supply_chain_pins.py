@@ -227,6 +227,20 @@ class SupplyChainPinCheckTests(unittest.TestCase):
         package["dependencies"]["@opencode/cli"] = "^1.0.0"
         self.assertTrue(pins._npm_issues(reviewer, package))
 
+    def test_cli_pins_reject_placeholders_and_missing_fields(self) -> None:
+        pin = pins.GROK_CLI_PIN
+        text = _read(pin)
+        self.assertEqual(pins._cli_pin_issues(pin.name, text), [])
+        values = dict(line.split("=", 1) for line in text.splitlines() if line and line[0] != "#")
+        for mutated in (
+            text.replace(values["sha256"], "0" * 64),
+            text.replace(values["sha256"], values["sha256"].upper()),
+            text.replace(values["url"], "https://example.invalid/latest.tar.gz"),
+            text.replace(f"version={values['version']}\n", ""),
+        ):
+            with self.subTest(mutated=mutated[-200:]):
+                self.assertTrue(pins._cli_pin_issues(pin.name, mutated))
+
     def test_reviewer_cli_bump_alone_passes(self) -> None:
         """Renovate bumps a CLI with its lockfile; no other pin changes with it."""
         package = json.loads(_read(pins.PACKAGE_JSON))
