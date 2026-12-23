@@ -292,10 +292,10 @@ your own GitLab deployment, or for a fork-based variant.
 1. Open a merge request from an **unprotected** source branch or fork, and confirm
    through the branches API that its effective `protected` flag is false, including
    wildcard rules. Protected `OPENROUTER_API_KEY` and `GITLAB_TOKEN` must be
-   withheld, prepare must fail closed with every later stage skipped, and no input
-   file may be uploaded. Accept an empty archive or one with only empty directories
-   under `inputs/`; any file, symlink, unexpected path or corrupt archive fails the
-   probe.
+   withheld, as must `CURSOR_API_KEY` if the project still holds it.
+   Prepare must fail closed with every later stage skipped, and no input file may be
+   uploaded. Accept an empty archive or one with only empty directories under
+   `inputs/`; any file, symlink, unexpected path or corrupt archive fails the probe.
 2. From a trusted checkout, audit the composition:
    `python scripts/pipeline_trust.py <consumer .gitlab-ci.yml> --template-project <org/template> --template-sha <sha>`.
 3. Attempt template or job replacement, trusted image and configuration overrides,

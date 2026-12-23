@@ -252,13 +252,14 @@ class DemoPreflightTests(unittest.TestCase):
             self.assertTrue(any(expected in c.message for c in checks), checks)
 
     def test_gitlab_credentials_require_valid_wildcard_entries(self) -> None:
-        for name in preflight.GITLAB_SECRETS:
-            others = [_gitlab_variable(key) for key in preflight.GITLAB_SECRETS if key != name]
+        required = ("OPENROUTER_API_KEY", "GITLAB_TOKEN")
+        # The key of a paused seat may be absent, but a retained one is still checked.
+        for name in (*required, "CURSOR_API_KEY"):
+            others = [_gitlab_variable(key) for key in required if key != name]
+            missing = "is missing for environment_scope='*'" if name in required else None
             cases = (
-                (
-                    [_gitlab_variable(name, scope="production")],
-                    "is missing for environment_scope='*'",
-                ),
+                ([], missing),
+                ([_gitlab_variable(name, scope="production")], missing),
                 (
                     [
                         _gitlab_variable(name, protected=False),

@@ -39,6 +39,13 @@ REVIEWER_CREDENTIALS = tuple(
 )
 GITHUB_SECRETS = (*REVIEWER_CREDENTIALS, "AI_REVIEW_GITHUB_RESOLVE_TOKEN")
 GITLAB_SECRETS = (*REVIEWER_CREDENTIALS, "GITLAB_TOKEN")
+# COMPAT-015: the lists above are what a campaign needs, so they leave out paused
+# seats. A project can still hold a paused seat's key, so isolation checks cover the
+# credentials of every registered seat.
+GITLAB_ISOLATION_SECRETS = (
+    *sorted({name for seat in REVIEWERS.values() for name in seat.credential_variables}),
+    "GITLAB_TOKEN",
+)
 DEMO_SAFE_MEMBERSHIP = "return normalize_username(username) in normalized_allowed"
 DEMO_FIXTURE_GUARD = "demo fixture no longer matches the access helper contract"
 PANEL_CALLER_PATH = "src/gateway_access.py"

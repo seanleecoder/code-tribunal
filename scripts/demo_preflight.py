@@ -6,9 +6,10 @@ required status check nothing reports any more, a sticky mock variable, an
 unsupported GitLab variable that fails config load, ``AI_REVIEW_MANUAL=true`` on
 either consumer, a roster that names a paused seat, and a missing credential. GitLab
 credentials and the GitLab manual flag are read at ``environment_scope="*"``,
-and those credentials must be protected and masked. It warns about unsupported
-GitHub variables and when the resolve token is more than 60 days old. It changes
-nothing. It needs an authenticated ``gh`` and ``glab``.
+and those credentials must be protected and masked. A paused seat's GitLab
+credential may be absent, but must be protected and masked if present. It warns
+about unsupported GitHub variables and when the resolve token is more than 60 days
+old. It changes nothing. It needs an authenticated ``gh`` and ``glab``.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from candidate_canary_common import (
     DEMO_PROJECT,
     DEMO_REPOSITORY,
     GITHUB_SECRETS,
+    GITLAB_ISOLATION_SECRETS,
     GITLAB_SECRETS,
 )
 
@@ -205,12 +207,13 @@ def gitlab_checks(runner: Runner) -> list[Check]:
         )
     roster = str(by_name.get("AI_REVIEW_REVIEWERS", {}).get("value", ""))
     checks.extend(_paused_seat_checks("gitlab", roster))
-    for name in GITLAB_SECRETS:
+    for name in GITLAB_ISOLATION_SECRETS:
         item = by_name.get(name)
         if item is None:
-            checks.append(
-                Check("FAIL", f"gitlab: variable {name} is missing for environment_scope='*'")
-            )
+            if name in GITLAB_SECRETS:
+                checks.append(
+                    Check("FAIL", f"gitlab: variable {name} is missing for environment_scope='*'")
+                )
         elif not (item.get("protected") and item.get("masked")):
             checks.append(Check("FAIL", f"gitlab: variable {name} must be protected and masked"))
     return checks
