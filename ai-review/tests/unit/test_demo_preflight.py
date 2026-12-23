@@ -251,45 +251,35 @@ class DemoPreflightTests(unittest.TestCase):
         ):
             self.assertTrue(any(expected in c.message for c in checks), checks)
 
-    def test_gitlab_credentials_require_valid_wildcard_entries(self) -> None:
+    def test_gitlab_credentials_are_checked_at_every_scope(self) -> None:
         required = ("OPENROUTER_API_KEY", "GITLAB_TOKEN")
+        unsafe = "must be protected and masked for environment_scope="
         # The key of a paused seat may be absent, but a retained one is still checked.
         for name in (*required, "CURSOR_API_KEY"):
             others = [_gitlab_variable(key) for key in required if key != name]
-            missing = "is missing for environment_scope='*'" if name in required else None
-            cases = (
+            missing = ("is missing for environment_scope='*'",) if name in required else ()
+            wildcard = _gitlab_variable(name)
+            scoped = _gitlab_variable(name, scope="production")
+            unprotected = _gitlab_variable(name, scope="production", protected=False)
+            unmasked = _gitlab_variable(name, scope="production", masked=False)
+            cases: tuple[tuple[list[dict[str, object]], tuple[str, ...]], ...] = (
                 ([], missing),
-                ([_gitlab_variable(name, scope="production")], missing),
-                (
-                    [
-                        _gitlab_variable(name, protected=False),
-                        _gitlab_variable(name, scope="production"),
-                    ],
-                    "must be protected and masked",
-                ),
-                (
-                    [
-                        _gitlab_variable(name, masked=False),
-                        _gitlab_variable(name, scope="production"),
-                    ],
-                    "must be protected and masked",
-                ),
-                (
-                    [
-                        _gitlab_variable(name),
-                        _gitlab_variable(name, scope="production", protected=False, masked=False),
-                    ],
-                    None,
-                ),
+                ([scoped], missing),
+                ([unprotected], (*missing, f"{unsafe}'production'")),
+                ([unmasked], (*missing, f"{unsafe}'production'")),
+                ([_gitlab_variable(name, protected=False), scoped], (f"{unsafe}'*'",)),
+                ([_gitlab_variable(name, masked=False), scoped], (f"{unsafe}'*'",)),
+                ([wildcard, scoped], ()),
+                ([wildcard, unprotected], (f"{unsafe}'production'",)),
+                ([wildcard, unmasked], (f"{unsafe}'production'",)),
             )
             for entries, expected in cases:
                 for ordered in (entries, list(reversed(entries))):
                     with self.subTest(name=name, entries=ordered):
-                        messages = _failures(_state(gitlab_variables=others + ordered))
-                        if expected is None:
-                            self.assertEqual(messages, [])
-                        else:
-                            self.assertEqual(messages, [f"gitlab: variable {name} {expected}"])
+                        self.assertCountEqual(
+                            _failures(_state(gitlab_variables=others + ordered)),
+                            [f"gitlab: variable {name} {suffix}" for suffix in expected],
+                        )
 
     def test_github_manual_mode_is_case_insensitive(self) -> None:
         for value, fails in (

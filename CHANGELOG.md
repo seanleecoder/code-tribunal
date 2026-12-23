@@ -18,9 +18,11 @@ versioning.
 ### Changed
 
 - The Candidate Canary and `make demo-preflight` use every seat that is not paused:
-  Claude, Codex and OpenCode. They no longer need `CURSOR_API_KEY`. If a GitLab
-  consumer keeps it, preflight still requires it to be protected and masked, and the
-  `hostile` campaign still checks that it is withheld.
+  Claude, Codex and OpenCode. They no longer need `CURSOR_API_KEY`. The
+  `hostile` campaign still checks that a retained key is withheld.
+- `make demo-preflight` requires every stored GitLab credential, including a retained
+  `CURSOR_API_KEY`, to be protected and masked at every environment scope. It
+  previously checked only the `*` scope.
 
 ## [3.1.3] - 2026-12-22
 
