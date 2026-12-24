@@ -21,8 +21,7 @@ the local `PATH`; the gate never compiles or silently skips the tool.
 
 `make` selects the checkout's `.venv/bin/python` when present. Override `PYTHON`
 with an **absolute** project interpreter when checking a disposable source copy.
-The Ruff and mypy gates check executed versions against `requirements-dev.txt`
-and print interpreter, module and executable provenance.
+The Ruff and mypy gates check executed versions against `requirements-dev.txt`.
 
 ### Termux development profile
 
@@ -77,7 +76,6 @@ make lint
 make typecheck
 make review-local REVIEWER=claude
 make consensus-local
-make packaged-smoke SCOPE=base
 ```
 
 `make test` runs pytest, which is the only supported test command: parts of the
@@ -90,16 +88,6 @@ wheel; there, put the `zizmor` binary from its `musllinux` wheel on `PATH`.
 Without `GH_TOKEN`, zizmor runs offline and skips `ref-version-mismatch`, which
 CI runs with a token. Ruff parses the Python
 sources during linting; image builds retain their compilation pass.
-
-`make packaged-smoke` runs the curated packaged-runtime smoke suite that ships in
-the published images, by the same module name the image preflight uses. Each scope uses standard
-`unittest` module loading, rejects loading failures and zero collected tests, and
-collects added or renamed test methods without a separate test-ID inventory.
-`SCOPE=base` covers the runtime files, fixtures, module imports, schemas, and
-default config; `SCOPE=reviewer` additionally drives every seat's local mock
-review, critique, and consensus run and needs the pinned CLIs, so it is fully
-green only inside the reviewer image. It is not part of `make quality`, whose
-test gate is the checkout pytest suite above.
 
 Local harness output defaults to `.ai-review-local/`; set `LOCAL_OUT` to keep it
 elsewhere. Mock mode requires no provider credentials.

@@ -16,8 +16,10 @@ Last updated: 2026-12-24.
   [PR #406](https://github.com/seanleecoder/code-tribunal/pull/406) and
   [PR #407](https://github.com/seanleecoder/code-tribunal/pull/407). Every campaign
   has passed live on the new workflow.
-- **In progress:** item 14, on branch `image-gate-harness`.
-- **Next:** item 10, then item 5.
+- **Done:** item 14, in
+  [PR #409](https://github.com/seanleecoder/code-tribunal/pull/409).
+- **In progress:** item 10, on branch `internal-tooling-cleanup`.
+- **Next:** item 5.
 - **Check:** Renovate's first grouped pull request is due early on Monday
   2026-12-28 (UTC). Confirm that it groups updates as intended.
 
@@ -52,8 +54,8 @@ are rough estimates of deletions.
 | – | 1 | Delete historical material and the Cursor probe | about 4,000 lines | Very low | none | **done**, #404 |
 | – | 2 | Group Renovate into weekly pull requests | Far fewer pull requests | Low: one bad update blocks its group | none | **done**, #404 |
 | 1 | 8 | Merge duplicate canary code and trim steps | 1,500–2,500 lines, shorter releases | Low to medium: a dropped step may hide a platform bug | any | done |
-| 2 | 14 | Share one test harness between the CLI image gates | 600–900 lines; a new harness gets cheaper to test | Low if every case is kept | any | in progress |
-| 3 | 10 | Trim internal schemas and developer tooling | 700–1,000 lines | Low: no user-visible change | any | approved |
+| 2 | 14 | Share one test harness between the CLI image gates | 600–900 lines; a new harness gets cheaper to test | Low if every case is kept | any | done |
+| 3 | 10 | Trim internal schemas and developer tooling | 700–1,000 lines | Low: no user-visible change | any | in progress |
 | 4 | 5 | Retire the Cursor seat | about 450 lines, one credential | Low: 4.0.0 already rejects it | 5.0.0 | approved |
 
 Prune tests with the code they cover, not as a separate project (audit item S18).
@@ -90,17 +92,21 @@ not ship in the image.
 
 ### 10. Internal schemas and developer tooling
 
-Candidates: schemas used only for internal diagnostics, `check_dev_tools.py`, and
-the parts of `ai_review_smoke` that other checks cover. The image workflow runs that
-suite, so replace what it proves before removing it.
-
+- **Image checks:** `scripts/smoke_packaged.py` replaces the `ai_review_smoke` package
+  that shipped in the images. It is mounted like the CLI gates, so no test code or
+  fixture ships. Dropped checks are ones that the image build, a CLI gate or the
+  checkout suite already makes.
+- **Schemas:** `pooled_findings.schema.json` is gone. Only the runner wrote and used
+  that audit file. `post_result.schema.json` **stays**: it describes a versioned output
+  artifact, and the canary checks live runs against it.
+- **`check_dev_tools.py`:** still blocks on the executed version, without the report of
+  where the tool was loaded from.
+- **Kept:** the Termux Ruff installer, because development happens on Termux;
+  `scan_evidence_leaks.py`, because the
+  [runbook](../evidence/RUNBOOK.md#leak-audit) uses it; and COMPAT-014, because the
+  closed demo pull requests that hold a v1 ledger are not converted or retired.
 - Do **not** remove user settings such as timeouts, effort or finding limits.
-- Keep the Termux Ruff installer or move it to dotfiles; development happens on
-  Termux.
 - Do not switch to `lycheeverse/lychee-action`; ADR-0004 decision 9 records why.
-- Possible extras: `scan_evidence_leaks.py`, which the
-  [runbook](../evidence/RUNBOOK.md#leak-audit) still uses, and COMPAT-014 once its
-  removal condition holds.
 
 ### 5. Cursor seat
 
@@ -179,3 +185,6 @@ Item 13, freezing or archiving the project, was listed as an option and not chos
   [PR #408](https://github.com/seanleecoder/code-tribunal/pull/408).
 - **2026-12-24:** Item 14 keeps all 58 gate cases and removes about 360 lines, not the
   estimated 600–900. Most of each driver is its own protocol and assertions.
+- **2026-12-24:** Item 14 shipped in #409. All 58 cases passed in the real image.
+- **2026-12-24:** Item 10 removes about 840 lines of code and tests, within its
+  estimate.

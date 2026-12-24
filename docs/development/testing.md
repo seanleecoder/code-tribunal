@@ -43,6 +43,12 @@ protocol and its cases. Every case runs even after a failure, under an overall
 bound, and setup and transport failures count as failures. When a CLI changes, add
 or change a case; do not weaken one. The harness and drivers never ship.
 
+`scripts/smoke_image.sh base|reviewer <image>` runs `scripts/smoke_packaged.py`
+inside that image, also without a network and on a read-only root. It checks only
+what a build can get wrong: imports, stage commands, shipped resources, licences and
+CLI packages, plus a mock review, critique and consensus for every active seat. It
+does not rerun the checkout suite, and no test code or fixture ships.
+
 The OpenCode gate's cases are listed in
 [SUPPLY_CHAIN.md](../../ai-review/images/SUPPLY_CHAIN.md).
 
