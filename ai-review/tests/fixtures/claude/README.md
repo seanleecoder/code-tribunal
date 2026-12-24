@@ -28,7 +28,7 @@ random sentinels, none of which is secret.
 - `grep-missing` and `glob-missing` were captured on 2026-11-26 with the pinned
   Claude Code 2.1.332 on a Termux development host, not in the reviewer image.
   The capture used the same `run_case` loopback path from
-  `scripts/smoke_claude_batch_output.py`, with only a writable `TMPDIR` added for
+  `scripts/smoke_claude.py`, with only a writable `TMPDIR` added for
   the host. A `Grep` or `Glob` whose `path` names a missing directory returns
   `is_error: true` with `Path does not exist: …` or `Directory does not exist: …`.
   Both are benign missing-path lookups. The image gate's matching cases re-prove

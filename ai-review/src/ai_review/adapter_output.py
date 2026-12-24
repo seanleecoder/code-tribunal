@@ -495,7 +495,7 @@ def _load_codex_stream(
     before ``turn.completed``, which Codex reports that way and recovers from.
     No-tool reviews and critiques remain valid. See the captured fixtures in
     tests/fixtures/codex and the real-CLI image gate in
-    scripts/smoke_codex_batch_output.py.
+    scripts/smoke_codex.py.
     """
     thread_started = turn_started = turn_completed = reconnected = False
     active: dict[str, dict[str, Any]] = {}

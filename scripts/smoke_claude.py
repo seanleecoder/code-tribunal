@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the real Claude reviewer against a scripted loopback Messages provider.
 
-Run inside the reviewer image with --network none. Only the child's
-ANTHROPIC_BASE_URL is redirected; the image's own ``adapter_runner`` (registry
-argv, workspace setup, environment scrubbing and admission) stays real. No
-external provider or credential is used. This driver never ships in the image.
+Run by ``smoke_image.sh``; ``smoke_harness.py`` holds the shared plumbing. Only
+the child's ANTHROPIC_BASE_URL is redirected.
 
 Each case scripts repository calls, each sent only after the previous call's
 tool_result came back, then the same valid answer through StructuredOutput.
@@ -18,73 +16,33 @@ tool_result came back, then the same valid answer through StructuredOutput.
   no-match, missing-path Grep and Glob, invalid-pattern, invalid-input and
   recovered runs stay ``success``. A Read outside the root is refused, so a run
   with no other call is ``model_error`` too.
-
-A stub failure, a missing fault signal or any unexpected outcome fails the gate.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
-import os
 import re
 import secrets
-import shutil
-import subprocess
-import sys
-import threading
-import time
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
-RUNNER = r"""
-import json, sys
-from pathlib import Path
-from ai_review import adapter_runner as runner
-stage, url, work, fault = sys.argv[1], sys.argv[2], Path(sys.argv[3]), sys.argv[4] == "1"
-original_prepare = runner.prepare_shell_adapter
-def cap_eff():
-    for line in Path("/proc/self/status").read_text().splitlines():
-        if line.startswith("CapEff:"):
-            return int(line.split()[1], 16)
-    return None
-def prepare(definition, stage, env):
-    arguments, root = original_prepare(definition, stage, env)
-    # The only change to the shipped launch: the provider endpoint.
-    env["ANTHROPIC_BASE_URL"] = url
-    sentinel = Path(root) / "sentinel.txt"
-    if fault:
-        # Only this case's own copied snapshot, after preparation.
-        sentinel.chmod(0)
-    caps = cap_eff()
-    (work / "launch.json").write_text(json.dumps({
-        "root": str(root),
-        "sentinel_mode": sentinel.stat().st_mode & 0o7777 if sentinel.exists() else None,
-        "dac_override": None if caps is None else bool(caps >> 1 & 1),
-        "dac_read_search": None if caps is None else bool(caps >> 2 & 1),
-    }))
-    return arguments, root
-runner.prepare_shell_adapter = prepare
-original_run = runner._run_adapter_process
-def record(*args, **kwargs):
-    # Successful runs keep no raw stdout; capture the CLI result for the case.
-    result = original_run(*args, **kwargs)
-    (work / "capture.json").write_text(json.dumps({"stdout": result.stdout,
-        "stderr": result.stderr, "returncode": result.returncode}))
-    return result
-runner._run_adapter_process = record
-raise SystemExit(runner.run_adapter("claude", stage))
-"""
+from smoke_harness import (
+    UNREADABLE,
+    Cases,
+    LoopbackProvider,
+    Reply,
+    main,
+    prepare_inputs,
+    run_adapter,
+    sse,
+)
 
 REPOSITORY_TOOLS = frozenset({"Read", "Grep", "Glob"})
 ANSWER_ID = "toolu_smoke_answer"
 MAX_REQUESTS = 16
-CASE_TIMEOUT_SECONDS = 240
-REVIEW_TIMEOUT_SECONDS = 180
 # The stub's final answer for each stage, identical in every case.
 BATCHES: dict[str, dict[str, Any]] = {"review": {"findings": []}, "critique": {"critiques": []}}
 # The runner's diagnostic when every repository attempt failed: the fault's cause.
@@ -117,65 +75,35 @@ def blocks(request: dict[str, Any], role: str, kind: str) -> list[dict[str, Any]
     return found
 
 
-class StubProvider:
+class StubProvider(LoopbackProvider):
     """Scripted Messages API: each call only after the previous call's result.
 
     ``steps`` is called per request: call arguments name the copied root, which
     exists only once the runner has prepared it.
     """
 
+    base_path = "/api"
+
     def __init__(
         self, steps: Callable[[], list[tuple[str, dict[str, Any]]]], answer: dict[str, Any]
     ) -> None:
+        super().__init__()
         self.steps, self.answer = steps, answer
-        self.requests: list[dict[str, Any]] = []
-        self.errors: list[str] = []
-        stub = self
 
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *_args: Any) -> None:
-                pass
-
-            def _send(self, code: int, body: bytes, content_type: str) -> None:
-                self.send_response(code)
-                self.send_header("Content-Type", content_type)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def do_GET(self) -> None:  # noqa: N802
-                self._send(404, b"{}", "application/json")
-
-            def do_HEAD(self) -> None:  # noqa: N802
-                self._send(200, b"", "application/json")
-
-            def do_POST(self) -> None:  # noqa: N802
-                try:
-                    length = int(self.headers.get("Content-Length") or 0)
-                    request = json.loads(self.rfile.read(length) or b"{}")
-                    path = urlsplit(self.path).path
-                    if path.endswith("/v1/messages/count_tokens"):
-                        self._send(200, b'{"input_tokens": 1}', "application/json")
-                        return
-                    if not path.endswith("/v1/messages"):
-                        self._send(404, b"{}", "application/json")
-                        return
-                    if len(stub.requests) >= MAX_REQUESTS:
-                        raise ValueError("request cap exceeded")
-                    stub.requests.append(request)
-                    content, stop = stub.step(request)
-                    index = len(stub.requests)
-                    if request.get("stream"):
-                        self._send(200, sse(request, content, stop, index), "text/event-stream")
-                    else:
-                        body = json.dumps(message(request, content, stop, index)).encode()
-                        self._send(200, body, "application/json")
-                except Exception as exc:  # recorded; the case reports it
-                    stub.errors.append(f"{type(exc).__name__}: {exc}")
-                    self._send(500, b'{"type":"error"}', "application/json")
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+    def reply(self, path: str, request: dict[str, Any]) -> Reply:
+        if path.endswith("/v1/messages/count_tokens"):
+            return 200, "application/json", b'{"input_tokens": 1}'
+        if not path.endswith("/v1/messages"):
+            return 404, "application/json", b"{}"
+        if len(self.requests) >= MAX_REQUESTS:
+            raise ValueError("request cap exceeded")
+        self.requests.append(request)
+        content, stop = self.step(request)
+        index = len(self.requests)
+        if request.get("stream"):
+            return sse(message_events(request, content, stop, index))
+        body = json.dumps(message(request, content, stop, index)).encode()
+        return 200, "application/json", body
 
     def step(self, request: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
         tools = tool_names(request)
@@ -199,19 +127,6 @@ class StubProvider:
             return [tool_use(ANSWER_ID, structured, self.answer)], "tool_use"
         return [{"type": "text", "text": "Done."}], "end_turn"
 
-    @property
-    def url(self) -> str:
-        return f"http://127.0.0.1:{self.server.server_port}/api"
-
-    def __enter__(self) -> StubProvider:
-        self.thread.start()
-        return self
-
-    def __exit__(self, *_args: Any) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(timeout=5)
-
 
 def tool_use(block_id: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     return {"type": "tool_use", "id": block_id, "name": name, "input": arguments}
@@ -230,7 +145,9 @@ def message(request: dict[str, Any], content: list, stop: str, index: int) -> di
     }
 
 
-def sse(request: dict[str, Any], content: list, stop: str, index: int) -> bytes:
+def message_events(
+    request: dict[str, Any], content: list, stop: str, index: int
+) -> list[dict[str, Any]]:
     start = message(request, [], stop, index)
     start["stop_reason"] = None
     events: list[dict[str, Any]] = [{"type": "message_start", "message": start}]
@@ -254,9 +171,7 @@ def sse(request: dict[str, Any], content: list, stop: str, index: int) -> bytes:
         },
         {"type": "message_stop"},
     ]
-    return b"".join(
-        f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode() for event in events
-    )
+    return events
 
 
 def stream_results(stdout: str) -> dict[str, dict[str, Any]]:
@@ -326,8 +241,7 @@ def check(case: Case, evidence: dict[str, Any]) -> list[str]:
             problems.append(f"step {index} did not report {text!r}")
     if case.fault_step is not None:
         launch = evidence["launch"]
-        precondition = ("sentinel_mode", "dac_override", "dac_read_search")
-        if tuple(launch.get(key) for key in precondition) != (0, False, False):
+        if launch.get("fault") != UNREADABLE:
             problems.append(f"fault precondition not met: {launch}")
         result = results.get(step_id(case.fault_step), {})
         path = f"{launch.get('root')}/sentinel.txt"
@@ -343,93 +257,38 @@ def check(case: Case, evidence: dict[str, Any]) -> list[str]:
     return problems
 
 
-def run_case(install: Path, scratch: Path, case: Case) -> dict[str, Any]:
+def run_case(install: Path, scratch: Path, case: Case) -> None:
     # Deferred: main() puts the install root's package on sys.path first.
-    from ai_review.adapter_artifacts import _output_file  # noqa: PLC0415
     from ai_review.adapter_output import _claude_tool_result_text  # noqa: PLC0415
-    from ai_review.config import load_config  # noqa: PLC0415
-    from ai_review.input_bundle import prepare_local_bundle  # noqa: PLC0415
 
     work = scratch / case.label
-    source = work / "source"
-    source.mkdir(parents=True)
-    sentinel = secrets.token_hex(24)
-    (source / "example.py").write_text("example = 1\n")
-    # Only the copied snapshot holds this value: not the prompt, diff or stub.
-    (source / "sentinel.txt").write_text(sentinel + "\n")
-    diff = work / "change.diff"
-    diff.write_text("--- a/example.py\n+++ b/example.py\n@@ -1 +1 @@\n-example = 0\n+example = 1\n")
-    config = load_config(install / "config/review.yaml")
-    shipped = config.reviewers["claude"]
-    config = replace(
-        config,
-        reviewers={
-            **config.reviewers,
-            "claude": replace(
-                shipped,
-                timeout_seconds=REVIEW_TIMEOUT_SECONDS,
-                critique_timeout_seconds=REVIEW_TIMEOUT_SECONDS,
-            ),
-        },
-    )
-    prepare_local_bundle(config, diff, source, work / "inputs")
-    shutil.rmtree(source)
+    sentinel = prepare_inputs(install, work, "claude")
 
     def steps() -> list[tuple[str, dict[str, Any]]]:
         root = json.loads((work / "launch.json").read_text())["root"]
         return [(tool, arguments(root, sentinel)) for tool, arguments in case.steps]
 
-    started = time.monotonic()
-    with StubProvider(steps, BATCHES[case.stage]) as stub:
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-P",
-                "-c",
-                RUNNER,
-                case.stage,
-                stub.url,
-                str(work),
-                str(int(case.fault_step is not None)),
-            ],
-            env={
-                **{
-                    name: os.environ[name]
-                    for name in ("SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE")
-                    if name in os.environ
-                },
-                "PATH": os.environ["PATH"],
-                "PYTHONPATH": str(install / "src"),
-                "HOME": str(work / "home"),
-                "OPENROUTER_API_KEY": "smoke-dummy-not-a-credential",
-                "AI_REVIEW_INPUT_DIR": str(work / "inputs"),
-                "AI_REVIEW_OUTPUT_DIR": str(work / "out"),
-            },
-            capture_output=True,
-            text=True,
-            timeout=CASE_TIMEOUT_SECONDS,
-            check=False,
-        )
-
-    def load(name: str) -> dict[str, Any]:
-        path = work / name
-        return json.loads(path.read_text()) if path.is_file() else {}
-
-    capture = load("capture.json")
-    stdout = capture.get("stdout") or ""
-    outcome = load(f"out/{_output_file(case.stage, 'claude')}")
+    stub = StubProvider(steps, BATCHES[case.stage])
+    run = run_adapter(
+        install,
+        work,
+        "claude",
+        case.stage,
+        stub,
+        url_variable="ANTHROPIC_BASE_URL",
+        fault=case.fault_step is not None,
+    )
     main_requests = [r for r in stub.requests if tool_names(r)]
-    terminal = terminal_result(stdout)
+    terminal = terminal_result(run.cli["stdout"])
     evidence = {
         "case": case.label,
-        "elapsed_seconds": round(time.monotonic() - started, 1),
-        "runner_exit": result.returncode,
-        "runner_stderr_tail": result.stderr[-2000:],
-        "cli_exit": capture.get("returncode"),
-        "cli_stderr_tail": (capture.get("stderr") or "")[-2000:],
-        "adapter_status": outcome.get("adapter_status"),
-        "error_message": outcome.get("error_message_redacted"),
-        "launch": load("launch.json"),
+        "runner_exit": run.exit,
+        "runner_stderr_tail": run.stderr[-2000:],
+        "cli_exit": run.cli["returncode"],
+        "cli_stderr_tail": run.cli["stderr"][-2000:],
+        "adapter_status": run.outcome.get("adapter_status"),
+        "error_message": run.outcome.get("error_message_redacted"),
+        "launch": run.launch,
         "provider_errors": stub.errors,
         "offered_tools": tool_names(main_requests[0]) if main_requests else [],
         "sentinel": sentinel,
@@ -438,13 +297,14 @@ def run_case(install: Path, scratch: Path, case: Case) -> dict[str, Any]:
                 "is_error": block.get("is_error"),
                 "text": _claude_tool_result_text(block)[:2000],
             }
-            for call, block in stream_results(stdout).items()
+            for call, block in stream_results(run.cli["stdout"]).items()
         },
         "terminal_is_error": terminal.get("is_error"),
         "structured_output": terminal.get("structured_output"),
     }
-    (work / "raw-stdout.ndjson").write_text(stdout)
-    return evidence
+    print("CLAUDE_EVIDENCE " + json.dumps(evidence), flush=True)
+    if problems := check(case, evidence):
+        raise AssertionError("; ".join(problems))
 
 
 def read(path: str) -> Arguments:
@@ -533,36 +393,11 @@ def cases(profile: str) -> list[Case]:
     ]
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--install-root", type=Path, default=Path("/opt/ai-review"))
-    parser.add_argument("--scratch", type=Path, default=Path("/smoke/claude"))
-    parser.add_argument("--profile", choices=("stock", "faults"), required=True)
-    args = parser.parse_args()
-    sys.path.insert(0, str(args.install_root / "src"))
-    scratch: Path = args.scratch / args.profile
-    scratch.mkdir(parents=True, exist_ok=True)
-    summary = []
-    for case in cases(args.profile):
-        try:
-            evidence = run_case(args.install_root, scratch, case)
-            problems = check(case, evidence)
-        except Exception as exc:
-            # Setup and transport failures are failures; never a partial pass.
-            evidence, problems = {"case": case.label}, [f"{type(exc).__name__}: {exc}"]
-        record = {
-            "case": f"{args.profile}/{case.label}",
-            "passed": not problems,
-            "problems": problems,
-        }
-        summary.append(record)
-        print("CLAUDE_CASE " + json.dumps(record), flush=True)
-        print("CLAUDE_EVIDENCE " + json.dumps(evidence), flush=True)
-    passed = bool(summary) and all(r["passed"] for r in summary)
-    (scratch / "summary.json").write_text(json.dumps({"cases": summary, "passed": passed}) + "\n")
-    print("CLAUDE_SUMMARY " + json.dumps({"passed": passed}), flush=True)
-    return 0 if passed else 1
+def profile(name: str) -> Callable[[Path, Path], Cases]:
+    return lambda install, scratch: [
+        (case.label, partial(run_case, install, scratch, case)) for case in cases(name)
+    ]
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main("CLAUDE", {name: profile(name) for name in ("stock", "faults")}))

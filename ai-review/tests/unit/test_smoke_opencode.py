@@ -14,8 +14,7 @@ from ai_review import opencode_client
 from tests.support.repository_script import load_repository_script
 
 ROOT = Path(__file__).resolve().parents[3]
-SCRIPT = ROOT / "scripts" / "smoke_opencode_batch_output.py"
-smoke = load_repository_script("smoke_opencode_batch_output", SCRIPT)
+smoke = load_repository_script("smoke_opencode", ROOT / "scripts/smoke_opencode.py")
 
 
 def test_rg_audit_wrapper_executes_and_restores_binary(tmp_path: Path, monkeypatch) -> None:
@@ -99,7 +98,7 @@ def test_scripted_stub_asks_for_tools_before_answering() -> None:
     ],
 )
 def test_provider_assertions_reject_vacuous_or_widened_success(requests: list[dict]) -> None:
-    with pytest.raises(SystemExit):
+    with pytest.raises(AssertionError):
         smoke._assert_provider_requests(requests)
 
 
@@ -107,7 +106,7 @@ def test_batch_probe_compares_exact_payload_and_requires_real_provider_request()
     stub = mock.MagicMock()
     stub.__enter__.return_value = stub
     stub.requests = [{"model": smoke.PROBE_MODEL}]
-    stub.base_url = "http://127.0.0.1:1"
+    stub.url = "http://127.0.0.1:1"
     with (
         mock.patch.object(smoke, "_StubProvider", return_value=stub),
         mock.patch.object(
@@ -120,7 +119,7 @@ def test_batch_probe_compares_exact_payload_and_requires_real_provider_request()
             "_run_client",
             return_value=(0, '{"critiques":[]}', "adapter parsed final answer text"),
         ),
-        pytest.raises(SystemExit, match="exact expected batch"),
+        pytest.raises(AssertionError, match="exact expected batch"),
     ):
         smoke._prove_batch("critique")
 
@@ -133,9 +132,9 @@ def test_failure_control_cannot_pass_when_no_provider_was_reached() -> None:
             return_value=json.dumps(opencode_client._opencode_config(smoke.PROBE_MODEL, None)),
         ),
         mock.patch.object(smoke, "_run_client", return_value=(1, "", "unrelated setup error")),
-        pytest.raises(SystemExit, match="never reached the provider"),
+        pytest.raises(AssertionError, match="never reached the provider"),
     ):
-        smoke._prove_failures()
+        smoke._prove_failure("empty", "")
 
 
 @pytest.mark.parametrize("result", [(0, "{}", ""), (1, "", "failed before any prompt")])
@@ -146,22 +145,10 @@ def test_injected_agent_control_cannot_pass_vacuously(result: tuple[int, str, st
     with (
         mock.patch.object(smoke, "_StubProvider", return_value=stub),
         mock.patch.object(smoke, "_run_client", return_value=result) as run_client,
-        pytest.raises(SystemExit, match="did not fail the client after its prompt"),
+        pytest.raises(AssertionError, match="did not fail the client after its prompt"),
     ):
         smoke._prove_agent_catalog_check_fires()
     assert run_client.call_args.kwargs == {"inject_agent": True}
-
-
-def test_both_image_gates_are_unconditional_and_network_disabled() -> None:
-    workflow = (ROOT / ".github/workflows/publish-ai-review-images.yml").read_text()
-    for name in ("batch_output", "search_tools"):
-        wrapper = ROOT / "scripts" / f"smoke_opencode_{name}.sh"
-        assert "  --network none \\\n" in wrapper.read_text()
-        marker = f'run: scripts/smoke_opencode_{name}.sh "$AI_REVIEW_REVIEWER_TAG"'
-        assert marker in workflow
-        start = workflow.rindex("      - name:", 0, workflow.index(marker))
-        assert "if:" not in workflow[start : workflow.index(marker)]
-        assert workflow.index(marker) < workflow.index("Save preflighted image artifact")
 
 
 def test_tool_parts_are_collected_once_across_recorded_pages(capsys) -> None:
@@ -173,21 +160,33 @@ def test_tool_parts_are_collected_once_across_recorded_pages(capsys) -> None:
     assert "OPENCODE_TOOL_PARTS" in capsys.readouterr().out
 
 
-def test_tool_health_cases_run_in_order_and_faults_in_their_own_container() -> None:
-    source = SCRIPT.read_text()
-    main = source[source.index("def main() -> int:") :]
-    faults = main.index("_prove_operational_tool_failure_is_rejected()")
-    order = [
-        "_prove_external_and_mutation_denial()",
-        "_prove_benign_tool_outcomes()",
-        "_prove_rg_execution_and_credential_scrubbing()",
+def test_profiles_list_every_case_and_keep_faults_apart() -> None:
+    install, scratch = ROOT / "ai-review", Path("unused")
+    assert [label for label, _run in smoke.stock(install, scratch)] == [
+        "search-tools",
+        "missing-rg",
+        "review",
+        "critique",
+        *(f"critique-{effort}" for effort in ("high", "low", "max", "medium", "xhigh")),
+        "malformed",
+        "ambiguous",
+        "empty",
+        "reasoning",
+        "provider",
+        "injected-agent",
+        "external-read",
+        "external-edit",
+        "missing-read",
+        "no-match-grep",
+        "missing-grep",
+        "missing-glob",
+        "rg-execution",
     ]
-    assert [main.index(call) for call in order] == sorted(main.index(call) for call in order)
-    # The fault case runs only under --faults, which returns before the suite.
-    assert main.index('if sys.argv[1:] == ["--faults"]:') < faults < main.index(order[0])
-    wrapper = (ROOT / "scripts" / "smoke_opencode_batch_output.sh").read_text()
-    assert "set -- --cap-drop DAC_OVERRIDE --cap-drop DAC_READ_SEARCH\n" in wrapper
-    assert wrapper.rstrip().endswith("run_driver suite\nrun_driver faults")
+    assert [label for label, _run in smoke.faults(install, scratch)] == [
+        "read-control",
+        "read-fault",
+        "read-recovered",
+    ]
 
 
 def test_read_control_without_its_tool_result_fails_with_a_diagnostic() -> None:
@@ -200,9 +199,9 @@ def test_read_control_without_its_tool_result_fails_with_a_diagnostic() -> None:
         mock.patch.object(
             smoke, "_run_client", return_value=(0, json.dumps(smoke.probe_batch("review")), "")
         ),
-        pytest.raises(SystemExit, match="capability-matched read control failed"),
+        pytest.raises(AssertionError, match="capability-matched read control failed"),
     ):
-        smoke._prove_operational_tool_failure_is_rejected()
+        smoke._prove_read_control()
 
 
 def test_fault_precondition_is_read_from_the_client_process() -> None:
@@ -215,3 +214,79 @@ def test_fault_precondition_is_read_from_the_client_process() -> None:
         "dac_read_search": False,
     }
     assert smoke._fault_precondition("noise") == {}
+
+
+def rule(action: str, effect: str, resource: str = "*") -> dict[str, str]:
+    return {"action": action, "effect": effect, "resource": resource}
+
+
+@pytest.mark.parametrize(
+    "rules,permission,expected",
+    [
+        ([rule("*", "deny"), rule("read", "allow")], "read", "allow"),
+        (
+            [rule("external_directory", "allow"), rule("external_directory", "deny")],
+            "external_directory",
+            "deny",
+        ),
+        (
+            [rule("external_directory", "deny"), rule("external_directory", "allow", "/narrow/*")],
+            "external_directory",
+            "deny",
+        ),
+        ([rule("external_directory", "deny"), rule("*", "allow")], "external_directory", "allow"),
+        ([rule("read", "allow")], "grep", None),
+        ([None, "not a rule", rule("grep", "allow")], "grep", "allow"),
+    ],
+)
+def test_last_native_wildcard_rule_wins(rules: list, permission: str, expected: str | None) -> None:
+    assert smoke.effective_wildcard_effect(rules, permission) == expected
+
+
+def test_permission_probe_refuses_session_that_only_accepted_but_dropped_rules() -> None:
+    client = mock.MagicMock()
+    env = {"OPENCODE_PASSWORD": "private"}
+    client._start_server.return_value = (mock.Mock(), "http://127.0.0.1:1/", ())
+    client._create_session.return_value = "ses_test"
+    client._request_json.side_effect = [
+        {"data": [{"id": "build"}]},  # v2.2.7: a partial catalog while plugins load
+        {"data": [{"id": "build"}, {"id": "ai-reviewer"}]},
+        mock.DEFAULT,
+        mock.DEFAULT,
+    ]
+    client._response_data.side_effect = [
+        {
+            "permissions": [
+                rule("*", "deny"),
+                rule("read", "allow"),
+                rule("glob", "allow"),
+                rule("grep", "allow"),
+                rule("external_directory", "deny"),
+            ]
+        },
+        {"permissions": []},
+    ]
+    with (
+        mock.patch.object(smoke, "shipped_client", return_value=client),
+        pytest.raises(AssertionError, match="retain the explicit external_directory deny"),
+    ):
+        smoke._prove_effective_permissions(env, Path("/root"))
+    client._stop_server.assert_called_once()
+    requests = client._request_json.call_args_list
+    assert [request.args[1:] for request in requests[:3]] == [
+        ("GET", "api/agent"),
+        ("GET", "api/agent"),
+        ("GET", "api/agent/ai-reviewer"),
+    ]
+
+
+def test_lost_pinned_binary_is_not_a_decoy_success(tmp_path: Path) -> None:
+    client = mock.Mock()
+    client._resolve_opencode_executable.return_value = "/ambient/opencode"
+    with (
+        mock.patch.object(smoke, "SMOKE_DIR", tmp_path),
+        mock.patch.object(smoke, "shipped_client", return_value=client),
+        mock.patch.dict(smoke.os.environ, {"PATH": "/usr/bin"}),
+        pytest.raises(AssertionError, match="expected the pinned"),
+    ):
+        smoke._prove_pinned_opencode()

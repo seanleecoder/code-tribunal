@@ -29,21 +29,36 @@ is covered by `test_check_release.py`, which builds throwaway repositories and a
 fixture signing key. IDs in the temporary-compatibility register are checked
 against their code markers by `test_temporary_compatibility.py`.
 
+## Image gates
+
+`scripts/smoke_image.sh claude|codex|opencode <reviewer-image>` runs one CLI's gate
+inside the reviewer image with `--network none`: a `stock` container, then a
+`faults` container without `DAC_OVERRIDE` and `DAC_READ_SEARCH`. The image workflow
+runs all three unconditionally, including on CLI pin bumps, before image handoff.
+
+`scripts/smoke_harness.py` holds the shared plumbing: the loopback provider's
+server, case inputs, the instrumented runner process, the unreadable-file fault and
+case collection. Each `scripts/smoke_<cli>.py` keeps only that CLI's provider
+protocol and its cases. Every case runs even after a failure, under an overall
+bound, and setup and transport failures count as failures. When a CLI changes, add
+or change a case; do not weaken one. The harness and drivers never ship.
+
+The OpenCode gate's cases are listed in
+[SUPPLY_CHAIN.md](../../ai-review/images/SUPPLY_CHAIN.md).
+
 ## Codex image gate
 
-`scripts/smoke_codex_batch_output.sh <reviewer-image>` runs the real pinned
+`scripts/smoke_image.sh codex <reviewer-image>` runs the real pinned
 Codex CLI, its shipped adapter and registry arguments inside the reviewer image
 with `--network none` and default container security options. A scripted
 loopback Responses provider drives code-mode tool calls; no credential or paid
 provider is used. The loopback runner forwards the allowed certificate-path
 variables and requires the two default CA bundle paths in the reviewer image.
-Only the provider URL is redirected. The image workflow runs the gate
-unconditionally, including on CLI pin bumps, and image handoff depends on it.
+Only the provider URL is redirected.
 
 Codex runs without a shell (see the
 [ADR-0003 amendment](../decisions/0003-product-invariants-and-complexity-envelope.md#amendment-2026-11-17-no-shell-codex)).
-The gate collects every case under an overall bound and reports setup and
-transport failures as failures:
+Its cases are:
 
 - Both configured models read a random snapshot-only sentinel through
   `mcp__repo__read_file`; an empty review and a tool-free critique stay usable,
@@ -80,12 +95,11 @@ transport failures as failures:
 
 ## Claude image gate
 
-`scripts/smoke_claude_batch_output.sh <reviewer-image>` runs the real pinned
+`scripts/smoke_image.sh claude <reviewer-image>` runs the real pinned
 Claude CLI through the image's own runner, registry argv and admission with
 `--network none`. Only `ANTHROPIC_BASE_URL` is redirected, to a scripted
 loopback Messages provider; no credential or paid provider is used. The stub
 sends each repository call only after the previous call's result comes back.
-The image workflow runs the gate unconditionally before image handoff.
 
 - The stock container covers `Read`, `Grep` and `Glob`. Each must return the
   snapshot-only sentinel or file. A critique must be offered no repository tool.

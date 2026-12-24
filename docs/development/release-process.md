@@ -45,8 +45,8 @@ row whose target has arrived, and remove completed spec files from the active
    `ai-review/src` is copied into the base image, and the reviewer is built `FROM`
    that base, so any change to `ai-review/src` needs both images rebuilt from `R`.
    Image preflight must pass the unconditional Linux/amd64 Codex gate,
-   `scripts/smoke_codex_batch_output.sh <reviewer-image>`, the Claude gate,
-   `scripts/smoke_claude_batch_output.sh <reviewer-image>`, and the OpenCode
+   `scripts/smoke_image.sh codex <reviewer-image>`, the Claude gate,
+   `scripts/smoke_image.sh claude <reviewer-image>`, and the OpenCode
    probes. A local Termux CLI run does not replace image acceptance. The Codex
    probe needs no credentials or external network; it proves no-shell repository
    reads through code mode, containment and the pinned tool set, and rejects

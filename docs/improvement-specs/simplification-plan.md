@@ -12,10 +12,12 @@ decision.
 Last updated: 2026-12-24.
 
 - **Done:** items 1 and 2, in [PR #404](https://github.com/seanleecoder/code-tribunal/pull/404).
-- **In progress:** item 8, the Candidate Canary clean-up. Part 1 merged in
-  [PR #406](https://github.com/seanleecoder/code-tribunal/pull/406); part 2 is on
-  branch `canary-single-path`.
-- **Next:** one live canary run to prove item 8, then item 14.
+- **Done:** item 8, the Candidate Canary clean-up, in
+  [PR #406](https://github.com/seanleecoder/code-tribunal/pull/406) and
+  [PR #407](https://github.com/seanleecoder/code-tribunal/pull/407). Every campaign
+  has passed live on the new workflow.
+- **In progress:** item 14, on branch `image-gate-harness`.
+- **Next:** item 10, then item 5.
 - **Check:** Renovate's first grouped pull request is due early on Monday
   2026-12-28 (UTC). Confirm that it groups updates as intended.
 
@@ -49,8 +51,8 @@ are rough estimates of deletions.
 |---|---|---|---|---|---|---|
 | – | 1 | Delete historical material and the Cursor probe | about 4,000 lines | Very low | none | **done**, #404 |
 | – | 2 | Group Renovate into weekly pull requests | Far fewer pull requests | Low: one bad update blocks its group | none | **done**, #404 |
-| 1 | 8 | Merge duplicate canary code and trim steps | 1,500–2,500 lines, shorter releases | Low to medium: a dropped step may hide a platform bug | any | in progress |
-| 2 | 14 | Share one test harness between the CLI image gates | 600–900 lines; a new harness gets cheaper to test | Low if every case is kept | any | approved |
+| 1 | 8 | Merge duplicate canary code and trim steps | 1,500–2,500 lines, shorter releases | Low to medium: a dropped step may hide a platform bug | any | done |
+| 2 | 14 | Share one test harness between the CLI image gates | 600–900 lines; a new harness gets cheaper to test | Low if every case is kept | any | in progress |
 | 3 | 10 | Trim internal schemas and developer tooling | 700–1,000 lines | Low: no user-visible change | any | approved |
 | 4 | 5 | Retire the Cursor seat | about 450 lines, one credential | Low: 4.0.0 already rejects it | 5.0.0 | approved |
 
@@ -80,11 +82,11 @@ Keep a real panel and a thread lifecycle on **both** platforms.
 
 ### 14. Shared harness for the image gates
 
-`smoke_codex_batch_output.py`, `smoke_claude_batch_output.py` and
-`smoke_opencode_batch_output.py` each have their own stub provider, case runner and
-fault setup. Share that plumbing and **keep every case**: these gates catch a CLI
-update that changes tool access or output. The provider protocols differ, so keep
-one small protocol adapter per CLI. The drivers must still not ship in the image.
+Each CLI gate had its own stub provider, case runner, fault setup and wrapper.
+`smoke_harness.py` and `smoke_image.sh` now hold that plumbing, and each
+`smoke_<cli>.py` keeps its provider protocol and cases. **Every case is kept**: these
+gates catch a CLI update that changes tool access or output. The drivers must still
+not ship in the image.
 
 ### 10. Internal schemas and developer tooling
 
@@ -172,3 +174,8 @@ Item 13, freezing or archiving the project, was listed as an option and not chos
   step that part 1 drops.
 - **2026-12-24:** Item 8 removes fewer lines than estimated: about 190 in part 1 and
   1,000 in part 2. Earlier work had already merged much of the duplicate code.
+- **2026-12-24:** Item 8 is done: `panel`, `lifecycle` and `hostile` all passed live.
+  The first panel run failed because Claude never read the repository, fixed in
+  [PR #408](https://github.com/seanleecoder/code-tribunal/pull/408).
+- **2026-12-24:** Item 14 keeps all 58 gate cases and removes about 360 lines, not the
+  estimated 600–900. Most of each driver is its own protocol and assertions.

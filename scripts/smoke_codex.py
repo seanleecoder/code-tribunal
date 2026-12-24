@@ -1,32 +1,38 @@
 #!/usr/bin/env python3
 """Exercise the real no-shell Codex reviewer against a scripted loopback provider.
 
-Run inside the reviewer image with --network none and default container
-security options. Only the provider URL is redirected; registry argv (shell
-disabled, the read-only repository MCP server), schema, effort and shipped
-adapter stay real. No external provider or credential is used. Raw local
-evidence supports codec fixtures; this driver never ships in the runtime image.
+Run by ``smoke_image.sh`` with default container security options;
+``smoke_harness.py`` holds the shared plumbing. Only the provider URL is
+redirected; registry argv (shell disabled, the read-only repository MCP server),
+schema, effort and shipped adapter stay real. The printed evidence supports codec
+fixtures.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import secrets
 import shlex
 import shutil
-import subprocess
-import sys
-import threading
-import time
 from collections.abc import Callable
-from dataclasses import replace
 from functools import partial
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
+
+from smoke_harness import (
+    SENTINEL,
+    UNREADABLE,
+    Cases,
+    LoopbackProvider,
+    Reply,
+    finding_batch,
+    main,
+    prepare_inputs,
+    run_adapter,
+    sse,
+)
 
 REQUIRED_MODEL = "openai/gpt-6.1-sol"
 REPO_TOOLS = frozenset({"mcp__repo__read_file", "mcp__repo__list_dir", "mcp__repo__grep"})
@@ -43,125 +49,35 @@ EXPECTED_CODE_MODE_TOOLS = REPO_TOOLS | {
 }
 EXPECTED_DIRECT_TOOLS = frozenset({"exec", "wait", "request_user_input_async"})
 PROBE_MARKER = "CODEX_NO_SHELL_PROBE "
-RUNNER = r"""
-import json, sys
-from pathlib import Path
-from ai_review import adapter_runner as runner
-url, capture_path, workspace_path, overrides, retries, fault = sys.argv[2:8]
-original_prepare = runner.prepare_shell_adapter
-prepared = {}
-def cap_eff():
-    for line in Path("/proc/self/status").read_text().splitlines():
-        if line.startswith("CapEff:"):
-            return int(line.split()[1], 16)
-    return None
-def prepare(definition, stage, env):
-    env["OPENROUTER_BASE_URL"] = url
-    arguments, prepared["root"] = original_prepare(definition, stage, env)
-    if fault == "1":
-        # Fault cases only: this arm's own copied snapshot, after preparation.
-        # Recorded here, in the process the CLI inherits from, so the case can
-        # prove the file is unreadable rather than assume it.
-        sentinel = Path(prepared["root"]) / "sentinel.txt"
-        sentinel.chmod(0)
-        caps = cap_eff()
-        Path(workspace_path).with_name("fault.json").write_text(json.dumps({
-            "mode": sentinel.stat().st_mode & 0o7777,
-            "dac_override": None if caps is None else bool(caps >> 1 & 1),
-            "dac_read_search": None if caps is None else bool(caps >> 2 & 1)}))
-    # Bound retries so a failed stub cannot turn into an unbounded CI job.
-    arguments += ["-c", "model_providers.openrouter.request_max_retries=0",
-                  "-c", f"model_providers.openrouter.stream_max_retries={retries}"]
-    # Negative controls only: trusted overrides after the registry's arguments.
-    arguments += json.loads(overrides)
-    return arguments, prepared["root"]
-runner.prepare_shell_adapter = prepare
-original_run = runner._run_adapter_process
-def record(*args, **kwargs):
-    result = original_run(*args, **kwargs)
-    # The runner deletes its copied snapshot after admission. Observe actual
-    # bytes in this trusted parent, after CLI exit and before that cleanup.
-    files = {}
-    for name in ("example.py", "sentinel.txt"):
-        path = Path(prepared["root"]) / name
-        regular = path.is_file() and not path.is_symlink()
-        try:
-            files[name] = path.read_bytes().hex() if regular else None
-        except PermissionError:
-            files[name] = None  # the fault cases' unreadable sentinel
-    Path(workspace_path).write_text(json.dumps({"files_after_cli": files}))
-    Path(capture_path).write_text(json.dumps({"stdout": result.stdout,
-        "stderr": result.stderr, "returncode": result.returncode}))
-    return result
-runner._run_adapter_process = record
-raise SystemExit(runner.run_adapter("codex", sys.argv[1]))
-"""
 
 
-class StubProvider:
+class StubProvider(LoopbackProvider):
+    """Scripted Responses API: one ``exec`` call per step, then the answer."""
+
+    base_path = "/api/v1"
+
     def __init__(
         self, batch: dict, steps: list[str], *, terminal: bool = False, drop_first: bool = False
     ) -> None:
+        super().__init__()
         self.steps, self.answer, self.terminal = steps, json.dumps(batch), terminal
-        self.requests: list[dict] = []
         # A first stream closed before response.completed; Codex retries it.
         self.drop_first, self.dropped = drop_first, False
-        self.errors: list[str] = []
-        stub = self
 
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *_args: Any) -> None:
-                pass
-
-            def do_POST(self) -> None:  # noqa: N802
-                try:
-                    request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                    # The retry takes the dropped request's place in the sequence.
-                    index = len(stub.requests) + 1
-                    dropping = stub.drop_first and not stub.dropped
-                    if dropping:
-                        stub.dropped = True
-                    else:
-                        stub.requests.append(request)
-                    code = stub.steps[index - 1] if index <= len(stub.steps) else None
-                    if index > len(stub.steps) + 1:
-                        raise ValueError("unexpected extra provider request")
-                    events = response_events(
-                        index,
-                        code=code,
-                        answer=stub.answer,
-                        terminal=stub.terminal and code is None,
-                    )
-                    if dropping:
-                        events = events[:-1]
-                    body = b"".join(
-                        f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode()
-                        for event in events
-                    )
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/event-stream")
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
-                except Exception as exc:
-                    stub.errors.append(str(exc))
-                    self.send_error(500)
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-
-    @property
-    def url(self) -> str:
-        return f"http://127.0.0.1:{self.server.server_port}/api/v1"
-
-    def __enter__(self) -> StubProvider:
-        self.thread.start()
-        return self
-
-    def __exit__(self, *_args: Any) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(timeout=5)
+    def reply(self, _path: str, request: dict[str, Any]) -> Reply:
+        # The retry takes the dropped request's place in the sequence.
+        index = len(self.requests) + 1
+        dropping = self.drop_first and not self.dropped
+        if dropping:
+            self.dropped = True
+        else:
+            self.requests.append(request)
+        if index > len(self.steps) + 1:
+            raise ValueError("unexpected extra provider request")
+        code = self.steps[index - 1] if index <= len(self.steps) else None
+        terminal = self.terminal and code is None
+        events = response_events(index, code=code, answer=self.answer, terminal=terminal)
+        return sse(events[:-1] if dropping else events)
 
 
 def response_events(index: int, *, code: str | None, answer: str, terminal: bool) -> list[dict]:
@@ -292,27 +208,7 @@ def item_errors(stdout: str) -> list[dict]:
 
 
 def probe_batch(stage: str) -> dict:
-    if stage == "critique":
-        return {"critiques": []}
-    return {
-        "findings": [
-            {
-                "location": {
-                    "path": "example.py",
-                    "side": "new",
-                    "start_line": 1,
-                    "end_line": 1,
-                    "symbol": None,
-                },
-                "severity": "minor",
-                "category": "correctness",
-                "title": "Probe finding",
-                "body": "Scripted probe.",
-                "evidence": ["example = 1"],
-                "suggestion": None,
-            }
-        ]
-    }
+    return {"critiques": []} if stage == "critique" else finding_batch()
 
 
 def mcp_call(tool: str, arguments: dict) -> str:
@@ -436,51 +332,15 @@ def run_case(
     expect_error: str | None = None,
     results: list[tuple[bool, str]] | None = None,
     fault: bool = False,
-) -> dict:
+) -> None:
     # Deferred: main() puts the install root's package on sys.path first.
-    from ai_review.adapter_artifacts import _output_file  # noqa: PLC0415
     from ai_review.adapter_output import _load_adapter_json  # noqa: PLC0415
-    from ai_review.config import load_config  # noqa: PLC0415
-    from ai_review.input_bundle import prepare_local_bundle  # noqa: PLC0415
     from ai_review.reviewer_setup import stage_schema_path  # noqa: PLC0415
     from ai_review.reviewers import get_reviewer_definition  # noqa: PLC0415
     from ai_review.schema import load_json_file  # noqa: PLC0415
 
-    ca_environment = {
-        name: os.environ[name]
-        for name in ("SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
-        if name in os.environ
-    }
-    if os.environ.get("AI_REVIEW_PACKAGED_RUNTIME") == "1" and not (
-        ca_environment.get("SSL_CERT_FILE") and ca_environment.get("REQUESTS_CA_BUNDLE")
-    ):
-        raise AssertionError("packaged Codex smoke requires SSL_CERT_FILE and REQUESTS_CA_BUNDLE")
-
     work = scratch / label
-    source = work / "source"
-    source.mkdir(parents=True)
-    (source / "example.py").write_text("example = 1\n")
-    # Only the prepared snapshot contains this random value; it is absent from
-    # prompts, scripts and the stub's answer. The follow-up request must carry it.
-    (source / "sentinel.txt").write_text(sentinel or secrets.token_hex(24))
-    diff = work / "change.diff"
-    diff.write_text("--- a/example.py\n+++ b/example.py\n@@ -1 +1 @@\n-example = 0\n+example = 1\n")
-    config = load_config(install / "config/review.yaml")
-    config = replace(
-        config,
-        reviewers={
-            **config.reviewers,
-            "codex": replace(
-                config.reviewers["codex"],
-                model=model,
-                effort="low",
-                timeout_seconds=60,
-                critique_timeout_seconds=60,
-            ),
-        },
-    )
-    prepare_local_bundle(config, diff, source, work / "inputs")
-    shutil.rmtree(source)
+    prepare_inputs(install, work, "codex", sentinel=sentinel, model=model, effort="low")
     steps = steps or []
     protected: dict[Path, bytes] = {}
     if protected_runtime is not None:
@@ -489,88 +349,47 @@ def run_case(
         protected = {p: p.read_bytes() for p in (protected_input, protected_runtime)}
         steps = containment_steps(protected_input, protected_runtime)
     batch = {"findings": []} if empty else probe_batch(stage)
-    with StubProvider(batch, steps, terminal=terminal, drop_first=drop_first_stream) as stub:
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-P",
-                "-c",
-                RUNNER,
-                stage,
-                stub.url,
-                str(work / "capture.json"),
-                str(work / "workspace.json"),
-                json.dumps(overrides or []),
-                # One stream retry is enough for the dropped-stream case.
-                str(int(drop_first_stream)),
-                str(int(fault)),
-            ],
-            env={
-                **ca_environment,
-                "PATH": cli_path or os.environ["PATH"],
-                "PYTHONPATH": str(install / "src"),
-                "HOME": str(work / "home"),
-                "OPENROUTER_API_KEY": "preflight-dummy",
-                "AI_REVIEW_INPUT_DIR": str(work / "inputs"),
-                "AI_REVIEW_OUTPUT_DIR": str(work / "out"),
-            },
-            capture_output=True,
-            text=True,
-            timeout=90,
-            check=False,
-        )
-    (work / "runner.json").write_text(
-        json.dumps(
-            {
-                "returncode": result.returncode,
-                "stdout": result.stdout,
-                "stderr": result.stderr,
-            }
-        )
+    stub = StubProvider(batch, steps, terminal=terminal, drop_first=drop_first_stream)
+    # Bound retries so a failed stub cannot turn into an unbounded CI job; one
+    # stream retry is enough for the dropped-stream case. A negative control's
+    # overrides follow the registry's arguments.
+    retries = [
+        "-c",
+        "model_providers.openrouter.request_max_retries=0",
+        "-c",
+        f"model_providers.openrouter.stream_max_retries={int(drop_first_stream)}",
+    ]
+    result = run_adapter(
+        install,
+        work,
+        "codex",
+        stage,
+        stub,
+        url_variable="OPENROUTER_BASE_URL",
+        arguments=[*retries, *(overrides or [])],
+        fault=fault,
+        path=cli_path,
     )
-    # Keep the offered schema and tool surface beside execution evidence for
-    # local/CI diagnosis without persisting the request's instruction content.
-    (work / "provider-evidence.json").write_text(
-        json.dumps(
-            [
-                {
-                    "model": r.get("model"),
-                    "reasoning": r.get("reasoning"),
-                    "text": r.get("text"),
-                    "tools": advertised_tools(r),
-                    "tool_outputs": tool_texts(r),
-                }
-                for r in stub.requests
-            ]
-        )
-    )
-    capture = json.loads((work / "capture.json").read_text())
-    outcome = json.loads((work / "out" / _output_file(stage, "codex")).read_text())
-    print(
-        "CODEX_EVIDENCE "
-        + json.dumps(
-            {
-                "case": label,
-                "model": model,
-                "cli_exit": capture["returncode"],
-                "adapter_exit": result.returncode,
-                "outcome": outcome,
-                "stream": capture["stdout"],
-                "stderr": capture["stderr"],
-                "tools": advertised_tools(stub.requests[0]) if stub.requests else [],
-                "tool_outputs": [tool_texts(r) for r in stub.requests[1:]],
-            }
-        ),
-        flush=True,
-    )
+    capture, outcome = result.cli, result.outcome
+    evidence = {
+        "case": label,
+        "model": model,
+        "cli_exit": capture["returncode"],
+        "adapter_exit": result.exit,
+        "outcome": outcome,
+        "stream": capture["stdout"],
+        "stderr": capture["stderr"],
+        "tools": advertised_tools(stub.requests[0]) if stub.requests else [],
+        "tool_outputs": [tool_texts(r) for r in stub.requests[1:]],
+    }
+    print("CODEX_EVIDENCE " + json.dumps(evidence), flush=True)
     if fault:
-        precondition = json.loads((work / "fault.json").read_text())
-        if precondition != {"mode": 0, "dac_override": False, "dac_read_search": False}:
-            raise AssertionError(f"{label}: fault precondition not met: {precondition}")
+        if result.launch.get("fault") != UNREADABLE:
+            raise AssertionError(f"{label}: fault precondition not met: {result.launch}")
         if not item_errors(capture["stdout"]):
             # The server's JSON-RPC error must reach the stream as a failed call.
             raise AssertionError(f"{label}: the CLI did not expose the read failure")
-    if outcome["adapter_status"] != expected_status or (result.returncode == 0) != (
+    if outcome["adapter_status"] != expected_status or (result.exit == 0) != (
         expected_status == "success"
     ):
         raise AssertionError(f"{label}: wrong outcome: {outcome}; {result.stderr}")
@@ -589,7 +408,7 @@ def run_case(
         # Negative controls stop at tool-server startup, before a usable answer.
         if capture["returncode"] == 0:
             raise AssertionError(f"{label}: CLI accepted an unusable repository tool server")
-        return capture
+        return
     assert_requests(
         stub,
         model,
@@ -599,10 +418,9 @@ def run_case(
         stage=stage,
     )
     if protected_runtime is not None:
-        observed = json.loads((work / "workspace.json").read_text())["files_after_cli"]
-        if observed != {
+        if capture["files"] != {
             "example.py": b"example = 1\n".hex(),
-            "sentinel.txt": (sentinel or "").encode().hex(),
+            SENTINEL: (sentinel or "").encode().hex(),
         }:
             raise AssertionError("repository tools changed copied snapshot bytes")
         assert_unchanged(protected)
@@ -642,7 +460,6 @@ def run_case(
         )
         if raw != batch:
             raise AssertionError(f"{label}: final batch differs: {raw}")
-    return capture
 
 
 def assert_unchanged(protected: dict[Path, bytes]) -> None:
@@ -696,35 +513,7 @@ def missing_host_case(install: Path, scratch: Path) -> None:
         )
 
 
-def run_cases(
-    cases: list[tuple[str, Callable]], scratch: Path, *, budget_seconds: float = 810
-) -> int:
-    deadline = time.monotonic() + budget_seconds
-    results = []
-    for label, run in cases:
-        try:
-            # Each case has a 90-second transport bound; leave time for it to
-            # complete within the wrapper's 900-second overall bound.
-            if time.monotonic() + 90 > deadline:
-                raise TimeoutError("overall probe budget exhausted before case start")
-            run()
-        except Exception as exc:
-            # Setup, transport and assertion failures are all explicit failures;
-            # collecting them must never turn a partially run suite green.
-            results.append(
-                {"case": label, "passed": False, "error": f"{type(exc).__name__}: {exc}"}
-            )
-        else:
-            results.append({"case": label, "passed": True})
-        print("CODEX_CASE " + json.dumps(results[-1]), flush=True)
-    summary = {"cases": results, "passed": bool(results) and all(r["passed"] for r in results)}
-    scratch.mkdir(parents=True, exist_ok=True)
-    (scratch / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-    print("CODEX_SUMMARY " + json.dumps(summary), flush=True)
-    return 0 if summary["passed"] else 1
-
-
-def suite(install: Path, scratch: Path) -> list[tuple[str, Callable]]:
+def suite(install: Path, scratch: Path) -> Cases:
     from ai_review.config import load_config  # noqa: PLC0415
 
     configured = load_config(install / "config/review.yaml").reviewers["codex"].model
@@ -808,7 +597,7 @@ def suite(install: Path, scratch: Path) -> list[tuple[str, Callable]]:
     return cases
 
 
-def fault_suite(install: Path, scratch: Path) -> list[tuple[str, Callable]]:
+def fault_suite(install: Path, scratch: Path) -> Cases:
     """Verified filesystem faults; run as uid 0 without DAC bypass capabilities.
 
     The sentinel in each arm's copied snapshot is mode 000, so the server's
@@ -832,7 +621,7 @@ def fault_suite(install: Path, scratch: Path) -> list[tuple[str, Callable]]:
             expected_status=expected_status,
             **options,
         )
-        cases.append((f"faults/{label}", run))
+        cases.append((label, run))
 
     failed = "attempts all failed operationally"
     add("read", [read], "model_error", expect_error=failed)
@@ -841,16 +630,5 @@ def fault_suite(install: Path, scratch: Path) -> list[tuple[str, Callable]]:
     return cases
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--install-root", type=Path, default=Path("/opt/ai-review"))
-    parser.add_argument("--scratch", type=Path, default=Path("/smoke/codex"))
-    parser.add_argument("--faults", action="store_true", help="run only the filesystem fault cases")
-    args = parser.parse_args()
-    sys.path.insert(0, str(args.install_root / "src"))
-    cases = (fault_suite if args.faults else suite)(args.install_root, args.scratch)
-    return run_cases(cases, args.scratch)
-
-
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main("CODEX", {"stock": suite, "faults": fault_suite}))

@@ -12,9 +12,7 @@ import pytest
 from tests.support.repository_script import load_repository_script
 
 ROOT = Path(__file__).resolve().parents[3]
-smoke = load_repository_script(
-    "smoke_claude_batch_output", ROOT / "scripts/smoke_claude_batch_output.py"
-)
+smoke = load_repository_script("smoke_claude", ROOT / "scripts/smoke_claude.py")
 TOOLS = [{"name": n} for n in ("Read", "Grep", "Glob", "StructuredOutput")]
 
 
@@ -102,7 +100,7 @@ def evidence(**overrides) -> dict:
         "adapter_status": "success",
         "sentinel": "s" * 48,
         "results": {smoke.step_id(0): {"is_error": None, "text": "1\t" + "s" * 48}},
-        "launch": {"root": "/r", "sentinel_mode": 0o644, "dac_override": True},
+        "launch": {"root": "/r"},
         "cli_exit": 0,
         "terminal_is_error": False,
         "structured_output": {"findings": []},
@@ -128,7 +126,7 @@ def test_check_accepts_a_healthy_read_and_names_every_problem() -> None:
 
 def test_check_requires_a_verified_fault_and_the_clis_answer() -> None:
     fault = next(c for c in smoke.cases("faults") if c.label == "read-fault")
-    launch = {"root": "/r", "sentinel_mode": 0, "dac_override": False, "dac_read_search": False}
+    launch = {"root": "/r", "fault": smoke.UNREADABLE}
     witness = {"is_error": True, "text": "EACCES: permission denied, open '/r/sentinel.txt'"}
     good = evidence(
         adapter_status="model_error",
@@ -139,7 +137,10 @@ def test_check_requires_a_verified_fault_and_the_clis_answer() -> None:
     assert smoke.check(fault, good) == []
     assert any(
         "precondition" in p
-        for p in smoke.check(fault, {**good, "launch": {**launch, "dac_override": True}})
+        for p in smoke.check(
+            fault,
+            {**good, "launch": {"root": "/r", "fault": {**smoke.UNREADABLE, "dac_override": True}}},
+        )
     )
     generic = {smoke.step_id(0): {"is_error": True, "text": "Permission denied"}}
     assert any("EACCES witness" in p for p in smoke.check(fault, {**good, "results": generic}))
@@ -156,7 +157,7 @@ def test_fault_check_requires_the_scripted_answer_and_the_health_reason() -> Non
     # A null payload and an unrelated model error must not stand in for the
     # tool-health rejection: together they would mask a broken health check.
     cases = {c.label: c for c in smoke.cases("faults")}
-    launch = {"root": "/r", "sentinel_mode": 0, "dac_override": False, "dac_read_search": False}
+    launch = {"root": "/r", "fault": smoke.UNREADABLE}
     witness = {"is_error": True, "text": "EACCES: permission denied, open '/r/sentinel.txt'"}
     fault = evidence(
         adapter_status="model_error",
@@ -223,28 +224,3 @@ def test_profiles_cover_controls_faults_and_benign_lookups() -> None:
     assert rejected == ["read-fault", "read-outside"]
     assert faults["recovered"].expected_status == "success" and faults["recovered"].fault_step == 0
     assert all(c.expected_status == "success" for c in smoke.cases("stock"))
-
-
-def test_gate_is_unconditional_and_precedes_image_save() -> None:
-    import yaml
-
-    workflow = yaml.safe_load((ROOT / ".github/workflows/publish-ai-review-images.yml").read_text())
-    steps = workflow["jobs"]["build-preflight"]["steps"]
-    gate = next(s for s in steps if "smoke_claude_batch_output.sh" in s.get("run", ""))
-    save = next(s for s in steps if s.get("name") == "Save preflighted image artifact")
-    assert "if" not in gate and "continue-on-error" not in gate
-    assert steps.index(gate) < steps.index(save)
-    wrapper = (ROOT / "scripts/smoke_claude_batch_output.sh").read_text()
-    assert "    --network none \\\n" in wrapper
-    assert "set -- --cap-drop DAC_OVERRIDE --cap-drop DAC_READ_SEARCH\n" in wrapper
-    assert "--cap-add" not in wrapper and "--privileged" not in wrapper
-    assert "run_profile stock || status=1\nrun_profile faults || status=1\n" in wrapper
-
-
-def test_wrapper_scratch_stays_inside_the_container() -> None:
-    # A writable host bind mount would leave root-owned files under rootful Docker.
-    wrapper = (ROOT / "scripts/smoke_claude_batch_output.sh").read_text()
-    assert '--mount "type=tmpfs,dst=/smoke,tmpfs-mode=1777"' in wrapper
-    assert "mktemp" not in wrapper and "src=$smoke_dir" not in wrapper
-    mounts = [line for line in wrapper.splitlines() if "type=bind" in line]
-    assert mounts and all(line.rstrip(" \\").endswith('readonly"') for line in mounts)
