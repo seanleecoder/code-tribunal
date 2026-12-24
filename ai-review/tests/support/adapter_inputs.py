@@ -21,11 +21,9 @@ from unittest import mock
 import pytest
 from ai_review.adapter_process import _AdapterResult
 from ai_review.adapter_runner import run_adapter
-from ai_review.config import ConfigError, effective_config_binding
+from ai_review.config import ConfigError, effective_config_binding, load_config
 from ai_review.reviewers import CLAUDE_REPOSITORY_TOOLS
 from ai_review.schema import load_json_file, write_canonical_json
-
-from tests.support.paused_seats import load_config_allowing_paused
 
 # The pinned Claude CLI's init event. A review answer is admitted only after it.
 CLAUDE_REVIEW_INIT = json.dumps(
@@ -45,7 +43,7 @@ def bind_manifest_to_config(
     """
     manifest_path = input_dir / "manifest.json"
     try:
-        config = load_config_allowing_paused(config_path)
+        config = load_config(config_path)
     except ConfigError:
         return
     if not manifest_path.exists():

@@ -8,6 +8,14 @@ versioning. Entries before 3.0.0 are in the
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** the Cursor reviewer, which 4.0.0 paused, is retired. `reviewers.cursor`,
+  `AI_REVIEW_CURSOR_MODEL` and `cursor` in `AI_REVIEW_REVIEWERS` are now unknown
+  settings and fail prepare. The GitHub reusable workflow no longer declares the
+  `CURSOR_API_KEY` secret, and neither template runs a Cursor job. Claude, Codex and
+  OpenCode are unchanged.
+
 ### Changed
 
 - A Claude review whose every repository call was refused is now recorded as
@@ -18,6 +26,20 @@ versioning. Entries before 3.0.0 are in the
 
 - Claude is told the exact folder its repository tools may read, so it should no
   longer guess a path outside that folder and give up.
+
+### Upgrade
+
+Before upgrading, remove every Cursor setting:
+
+- GitHub: if your caller lists its secrets by name, delete the `CURSOR_API_KEY` line.
+  GitHub rejects a caller that passes a secret the workflow does not declare. Callers
+  that use `secrets: inherit` need no change.
+- GitLab: delete the `AI_REVIEW_CURSOR_MODEL` variable, because prepare rejects it.
+- Both: remove `cursor` from `AI_REVIEW_REVIEWERS`, and `reviewers.cursor` from any
+  custom YAML, even where it is disabled.
+
+Then delete the stored `CURSOR_API_KEY`, which nothing uses. The canary and
+`make demo-preflight` no longer check how it is protected.
 
 ## [4.0.0] - 2026-12-23
 

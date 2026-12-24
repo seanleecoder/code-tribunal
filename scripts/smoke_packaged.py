@@ -105,10 +105,10 @@ def _load(path: Path, schema: str) -> dict[str, Any]:
 
 
 def mock_pipeline(install: Path, scratch: Path) -> Cases:
-    """Every active seat through the shipped launcher, whatever the default roster is."""
-    from ai_review.reviewers import ACTIVE_REVIEWERS  # noqa: PLC0415
+    """Every registered seat through the shipped launcher."""
+    from ai_review.reviewers import REVIEWERS  # noqa: PLC0415
 
-    seats = sorted(ACTIVE_REVIEWERS)
+    seats = sorted(REVIEWERS)
     inputs, out = scratch / "inputs", scratch / "out"
     run = partial(
         _run,

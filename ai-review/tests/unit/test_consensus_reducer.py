@@ -36,7 +36,7 @@ def _critique_config() -> ReviewConfig:
         config,
         reviewers={
             **config.reviewers,
-            "cursor": ReviewerConfig(
+            "extra": ReviewerConfig(
                 enabled=True, model="model", timeout_seconds=600, max_findings=50
             ),
         },
@@ -48,7 +48,7 @@ _SOURCE_IDS = {
     "claude": "1" * 64,
     "codex": "2" * 64,
     "opencode": "3" * 64,
-    "cursor": "4" * 64,
+    "extra": "4" * 64,
 }
 
 
@@ -99,7 +99,7 @@ class DecisionTableTests(unittest.TestCase):
             (
                 "three direct contributors and majority noise",
                 ["claude", "codex", "opencode"],
-                [_critique_batch("cursor", [_critique("cursor", first, "noise")])],
+                [_critique_batch("extra", [_critique("extra", first, "noise")])],
                 "major",
                 "fyi",
             ),
@@ -115,7 +115,7 @@ class DecisionTableTests(unittest.TestCase):
                 ["claude", "codex"],
                 [
                     _critique_batch("opencode", [_critique("opencode", first, "agree")]),
-                    _critique_batch("cursor", [_critique("cursor", first, "dispute")]),
+                    _critique_batch("extra", [_critique("extra", first, "dispute")]),
                 ],
                 "major",
                 "surface",
@@ -483,7 +483,7 @@ class MajorityNoiseTests(unittest.TestCase):
                 _critique_batch(
                     "opencode", [_critique("opencode", _SOURCE_IDS["claude"], "noise")]
                 ),
-                _critique_batch("cursor", []),
+                _critique_batch("extra", []),
             ],
         )
         one_of_one = _run(
@@ -545,7 +545,7 @@ def _agree_all(critic: str, reviewers: list[str]) -> dict:
 class RunHealthTests(unittest.TestCase):
     """SPEC-66: the observational grade and per-job outcomes."""
 
-    _REVIEWERS = ["claude", "codex", "cursor", "opencode"]
+    _REVIEWERS = ["claude", "codex", "extra", "opencode"]
 
     def _health(
         self,
@@ -621,13 +621,13 @@ class RunHealthTests(unittest.TestCase):
         self.assertEqual(self._job(consensus, "critique", "codex")["outcome"], "timeout")
 
     def test_one_usable_seat_needs_a_critic_from_another_identity(self) -> None:
-        others = ("codex", "cursor", "opencode")
+        others = ("codex", "extra", "opencode")
         failed = [_empty_batch(reviewer, "timeout") for reviewer in others]
         own_critic_only = [_agree_all("claude", [])] + [
             _critique_batch(critic, [], status="timeout") for critic in others
         ]
         other_critic = [_agree_all("claude", []), _agree_all("codex", ["claude"])] + [
-            _critique_batch(critic, [], status="timeout") for critic in ("cursor", "opencode")
+            _critique_batch(critic, [], status="timeout") for critic in ("extra", "opencode")
         ]
 
         for label, critiques, grade in (
@@ -640,7 +640,7 @@ class RunHealthTests(unittest.TestCase):
                 self.assertEqual(consensus["run_health"]["grade"], grade)
 
     def test_missing_outcome_has_no_duration(self) -> None:
-        consensus = self._health(self._ok(["claude", "codex", "cursor"]), self._all_agree())
+        consensus = self._health(self._ok(["claude", "codex", "extra"]), self._all_agree())
         job = self._job(consensus, "review", "opencode")
         self.assertEqual(job["outcome"], "missing")
         self.assertIsNone(job["duration_ms"])
@@ -660,7 +660,7 @@ class RunHealthTests(unittest.TestCase):
                     redact_module, "redact_text", wraps=redact_module.redact_text
                 ) as redactor:
                     consensus = self._health(
-                        self._ok(["claude", "codex", "cursor"]) + [failure], self._all_agree()
+                        self._ok(["claude", "codex", "extra"]) + [failure], self._all_agree()
                     )
                 self.assertLessEqual(
                     max((len(c.args[0]) for c in redactor.call_args_list), default=0), 8192
@@ -677,7 +677,7 @@ class RunHealthTests(unittest.TestCase):
             error_message_redacted="token=example_secret " + "x" * 400,
         )
         consensus = self._health(
-            self._ok(["claude", "codex", "cursor"]) + [failure], self._all_agree()
+            self._ok(["claude", "codex", "extra"]) + [failure], self._all_agree()
         )
         job = self._job(consensus, "review", "opencode")
         self.assertEqual(job["outcome"], "config_error")
@@ -688,7 +688,7 @@ class RunHealthTests(unittest.TestCase):
     def test_every_finding_rejected_is_unusable(self) -> None:
         rejected = _empty_batch("opencode", "success", raw_finding_count=2, dropped_finding_count=2)
         consensus = self._health(
-            self._ok(["claude", "codex", "cursor"]) + [rejected],
+            self._ok(["claude", "codex", "extra"]) + [rejected],
             self._all_agree(),
         )
 
@@ -711,7 +711,7 @@ class RunHealthTests(unittest.TestCase):
     def test_diagnostic_metadata_changes_only_run_health(self) -> None:
         import copy
 
-        batches = self._ok(["claude", "codex"]) + [_empty_batch("cursor", "timeout")]
+        batches = self._ok(["claude", "codex"]) + [_empty_batch("extra", "timeout")]
         critiques = [_agree_all("claude", ["codex"]), _critique_batch("codex", [], "timeout")]
         before = self._health(batches, critiques)
         changed = copy.deepcopy(batches)

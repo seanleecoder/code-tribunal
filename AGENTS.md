@@ -6,8 +6,7 @@ this file is the concise working map, not a replacement for the linked docs.
 
 ## Product invariants
 
-- First-party reviewers are Claude, Codex, OpenCode, and Cursor (currently paused),
-  loaded only from the trusted registry. There are no dynamic reviewer plugins.
+- First-party reviewers are Claude, Codex, and OpenCode, loaded only from the trusted registry. There are no dynamic reviewer plugins.
 - The model pipeline has one review round and one critique round on GitHub and
   GitLab.
 - The deterministic reducer is the only decision authority. Two independent

@@ -139,10 +139,10 @@ class DemoPreflightTests(unittest.TestCase):
                     "AI_REVIEW_REVIEWERS": ROSTER,
                 }
             ),
-            "github: AI_REVIEW_REVIEWERS names paused reviewers ['cursor']": _state(
+            "github: AI_REVIEW_REVIEWERS names unknown reviewers ['cursor']": _state(
                 github_variables={"AI_REVIEW_REVIEWERS": "claude, codex, opencode, cursor"}
             ),
-            "gitlab: AI_REVIEW_REVIEWERS names paused reviewers ['cursor']": _state(
+            "gitlab: AI_REVIEW_REVIEWERS names unknown reviewers ['cursor']": _state(
                 gitlab_variables=[
                     *_state()["gitlab_variables"],  # type: ignore[misc]
                     _gitlab_variable("AI_REVIEW_REVIEWERS", value="claude,codex,cursor"),
@@ -167,7 +167,6 @@ class DemoPreflightTests(unittest.TestCase):
                 gitlab_variables=[
                     _gitlab_variable("OPENROUTER_API_KEY"),
                     _gitlab_variable("GITLAB_TOKEN", protected=False),
-                    _gitlab_variable("CURSOR_API_KEY"),
                 ]
             ),
         }
@@ -254,10 +253,9 @@ class DemoPreflightTests(unittest.TestCase):
     def test_gitlab_credentials_are_checked_at_every_scope(self) -> None:
         required = ("OPENROUTER_API_KEY", "GITLAB_TOKEN")
         unsafe = "must be protected and masked for environment_scope="
-        # The key of a paused seat may be absent, but a retained one is still checked.
-        for name in (*required, "CURSOR_API_KEY"):
+        for name in required:
             others = [_gitlab_variable(key) for key in required if key != name]
-            missing = ("is missing for environment_scope='*'",) if name in required else ()
+            missing = ("is missing for environment_scope='*'",)
             wildcard = _gitlab_variable(name)
             scoped = _gitlab_variable(name, scope="production")
             unprotected = _gitlab_variable(name, scope="production", protected=False)
@@ -379,7 +377,6 @@ class DemoPreflightTests(unittest.TestCase):
         state = _state(
             github_secrets={
                 "OPENROUTER_API_KEY": old,
-                "CURSOR_API_KEY": old,
                 "AI_REVIEW_GITHUB_RESOLVE_TOKEN": RECENT,
             }
         )

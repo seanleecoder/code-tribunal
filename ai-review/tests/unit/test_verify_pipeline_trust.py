@@ -145,8 +145,8 @@ def test_retired_gate_job_name_is_no_longer_reserved() -> None:
     assert not _issues(config)
 
 
-def test_flags_direct_cursor_job_overrides() -> None:
-    for job_name in ("AI review: [cursor]", "AI critique: [cursor]"):
+def test_flags_direct_matrix_job_overrides() -> None:
+    for job_name in ("AI review: [codex]", "AI critique: [codex]"):
         config = _direct_config()
         config[job_name] = {"script": ["exit 0"]}
 

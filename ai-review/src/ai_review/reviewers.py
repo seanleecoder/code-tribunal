@@ -9,7 +9,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
-EndpointKind = Literal["anthropic_openrouter", "openrouter", "cursor_backend"]
+EndpointKind = Literal["anthropic_openrouter", "openrouter"]
 ReviewerStage = Literal["review", "critique"]
 OutputCodec = Literal["batch_json", "claude_stream_json", "codex_stream_json"]
 
@@ -29,7 +29,6 @@ class ReviewerDefinition:
     credential_variables: frozenset[str]
     endpoint_kind: EndpointKind
     output_codec: OutputCodec
-    supports_effort: bool
     supported_stages: frozenset[ReviewerStage]
     cli_arguments: tuple[str, ...]
     review_arguments: tuple[str, ...]
@@ -37,9 +36,6 @@ class ReviewerDefinition:
     effort_arguments: tuple[str, ...]
     state_directories: tuple[tuple[str, str], ...]
     environment: tuple[tuple[str, str], ...]
-    home_files: tuple[tuple[str, str], ...]
-    # COMPAT-015: a paused seat stays registered but cannot be selected.
-    paused: bool
 
 
 _ALL_STAGES: frozenset[ReviewerStage] = frozenset({"review", "critique"})
@@ -52,7 +48,6 @@ def _definition(
     *,
     output_codec: OutputCodec,
     adapter_module: str | None = None,
-    supports_effort: bool = True,
     credential_variables: frozenset[str] = _OPENROUTER_CREDENTIALS,
     cli_arguments: tuple[str, ...] = (),
     review_arguments: tuple[str, ...] = (),
@@ -60,8 +55,6 @@ def _definition(
     effort_arguments: tuple[str, ...] = (),
     state_directories: tuple[tuple[str, str], ...] | None = None,
     environment: tuple[tuple[str, str], ...] = (),
-    home_files: tuple[tuple[str, str], ...] = (),
-    paused: bool = False,
 ) -> ReviewerDefinition:
     return ReviewerDefinition(
         reviewer_id=reviewer_id,
@@ -70,7 +63,6 @@ def _definition(
         credential_variables=credential_variables,
         endpoint_kind=endpoint_kind,
         output_codec=output_codec,
-        supports_effort=supports_effort,
         supported_stages=_ALL_STAGES,
         cli_arguments=cli_arguments,
         review_arguments=review_arguments,
@@ -78,8 +70,6 @@ def _definition(
         effort_arguments=effort_arguments,
         state_directories=state_directories or (("HOME", f"{reviewer_id}-home"),),
         environment=environment,
-        home_files=home_files,
-        paused=paused,
     )
 
 
@@ -225,43 +215,10 @@ REVIEWERS: Mapping[str, ReviewerDefinition] = MappingProxyType(
                 ("OPENCODE_LOG_LEVEL", "INFO"),
             ),
         ),
-        # Pinned Cursor JSON mode aggregates intermediate answers. Text mode
-        # emits the final answer for the shared strict batch codec.
-        "cursor": _definition(
-            "cursor",
-            "cursor_backend",
-            output_codec="batch_json",
-            credential_variables=frozenset({"CURSOR_API_KEY"}),
-            supports_effort=False,
-            # The reviewer image does not ship the Cursor CLI.
-            paused=True,
-            cli_arguments=(
-                "-p",
-                "--output-format",
-                "text",
-                "--trust",
-                "--sandbox",
-                "disabled",
-                "--mode",
-                "ask",
-                "--model",
-                "{model}",
-            ),
-            home_files=(
-                (
-                    ".cursor/cli-config.json",
-                    '{"permissions":{"allow":["Read(**)"],'
-                    '"deny":["Write(**)","Write(/**)","Shell(*)"]}}',
-                ),
-            ),
-        ),
     }
 )
 
 REVIEWER_IDS = frozenset(REVIEWERS)
-PAUSED_REVIEWERS = frozenset(name for name, seat in REVIEWERS.items() if seat.paused)
-# The seats a panel can use, in registry order.
-ACTIVE_REVIEWERS = tuple(name for name in REVIEWERS if name not in PAUSED_REVIEWERS)
 
 
 def trusted_runtime_root() -> Path:

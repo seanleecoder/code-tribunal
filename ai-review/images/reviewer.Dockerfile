@@ -81,10 +81,7 @@ RUN --mount=type=bind,from=reviewer-clis,source=/opt/ai-review/reviewer-clis/nod
       'export CODEX_MANAGED_BY_NPM CODEX_MANAGED_PACKAGE_ROOT' \
       "exec $entry \"\$@\"" > /usr/local/bin/codex; \
     chmod 0755 /usr/local/bin/codex; \
-    if command -v node >/dev/null; then echo "reviewer image must not ship node" >&2; exit 1; fi; \
-    if command -v cursor-agent >/dev/null || [ -e /usr/local/cursor-agent ]; then \
-      echo "reviewer image must not ship the Cursor CLI" >&2; exit 1; \
-    fi
+    if command -v node >/dev/null; then echo "reviewer image must not ship node" >&2; exit 1; fi
 
 # Build-time probes share one RUN so a single pair of tmpfs mounts keeps the CLIs'
 # first-run state (install IDs, configs, logs, caches) out of every image layer.

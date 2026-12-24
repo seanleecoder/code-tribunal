@@ -12,6 +12,7 @@ from ai_review.config import (
     ReviewConfig,
     effective_config_binding,
     effective_config_digest,
+    load_config,
 )
 from ai_review.consensus import cli
 from ai_review.schema import empty_finding_batch, load_json_file, write_canonical_json
@@ -20,8 +21,6 @@ from .test_consensus_groups import _batch, _finding
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support.config_yaml import config_tail, panel_filler  # noqa: E402
-
-from tests.support.paused_seats import load_config_allowing_paused
 
 
 def _repo_config() -> Path:
@@ -54,7 +53,7 @@ class ConsensusCliTests(unittest.TestCase):
             inputs.mkdir()
             findings.mkdir()
             config_path = _repo_config()
-            config = load_config_allowing_paused(config_path)
+            config = load_config(config_path)
             manifest = _manifest_for_config(config)
             write_canonical_json(inputs / "manifest.json", manifest)
             for index, reviewer in enumerate(("claude", "codex"), 1):
@@ -82,7 +81,7 @@ class ConsensusCliTests(unittest.TestCase):
                 {
                     "AI_REVIEW_CODEX_MODEL": "provider/drifted",
                     "AI_REVIEW_POSTING_MODE": "github_reviews",
-                    "AI_REVIEW_REVIEWERS": "cursor",
+                    "AI_REVIEW_REVIEWERS": "claude",
                     "AI_REVIEW_CONFIG": "/missing/config",
                 },
             ):
@@ -95,7 +94,7 @@ class ConsensusCliTests(unittest.TestCase):
             input_dir = root / "inputs"
             input_dir.mkdir()
             config_path = _repo_config()
-            config = load_config_allowing_paused(config_path)
+            config = load_config(config_path)
             write_canonical_json(input_dir / "manifest.json", _manifest_for_config(config))
             out_path = root / "out" / "consensus" / "consensus.json"
 
@@ -123,7 +122,7 @@ class ConsensusCliTests(unittest.TestCase):
             input_dir = root / "inputs"
             input_dir.mkdir()
             config_path = _repo_config()
-            manifest = _manifest_for_config(load_config_allowing_paused(config_path))
+            manifest = _manifest_for_config(load_config(config_path))
             # Deliberately disagrees with what the repo config produces.
             manifest["effective_config"] = {
                 "reviewers": {},
@@ -178,7 +177,7 @@ class ConsensusCliTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            config = load_config_allowing_paused(config_path)
+            config = load_config(config_path)
             digest = effective_config_digest(config)
             write_canonical_json(
                 input_dir / "manifest.json",
@@ -241,7 +240,7 @@ class ConsensusOutcomeTests(unittest.TestCase):
             inputs, findings = root / "inputs", root / "findings"
             inputs.mkdir()
             findings.mkdir()
-            config = load_config_allowing_paused(_repo_config())
+            config = load_config(_repo_config())
             manifest = _manifest_for_config(config)
             write_canonical_json(inputs / "manifest.json", manifest)
             if not missing:

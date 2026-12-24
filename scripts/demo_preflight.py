@@ -4,10 +4,10 @@
 Checks the drift that surfaced mid-campaign during 2.0.0. It fails on a
 required status check nothing reports any more, a sticky mock variable, an
 unsupported GitLab variable that fails config load, ``AI_REVIEW_MANUAL=true`` on
-either consumer, a roster that names a paused seat, and a missing credential. The
-GitLab credentials that a campaign needs, the manual flag and the roster are read at
-``environment_scope="*"``. Every stored GitLab credential, including a paused seat's,
-must be protected and masked at every scope; a paused seat's may be absent. It warns
+either consumer, a roster that names an unknown seat, and a missing credential. The
+GitLab credentials, the manual flag and the roster are read at
+``environment_scope="*"``. Every GitLab credential must be protected and masked at
+every scope. It warns
 about unsupported GitHub variables and when the resolve token is more than 60 days
 old. It changes nothing. It needs an authenticated ``gh`` and ``glab``.
 """
@@ -25,12 +25,11 @@ from typing import Any
 
 from ai_review.canary_repo_read import CANARY_REVIEW_ENV
 from ai_review.config import unknown_environment_overrides
-from ai_review.reviewers import PAUSED_REVIEWERS
+from ai_review.reviewers import REVIEWERS
 from candidate_canary_common import (
     DEMO_PROJECT,
     DEMO_REPOSITORY,
     GITHUB_SECRETS,
-    GITLAB_ISOLATION_SECRETS,
     GITLAB_SECRETS,
 )
 
@@ -147,7 +146,7 @@ def github_checks(runner: Runner, now: datetime) -> list[Check]:
                 "runs the Chain B procedure re-runs",
             )
         )
-    checks.extend(_paused_seat_checks("github", variables.get("AI_REVIEW_REVIEWERS", "")))
+    checks.extend(_roster_checks("github", variables.get("AI_REVIEW_REVIEWERS", "")))
 
     secrets = {
         item["name"]: item["updated_at"]
@@ -172,11 +171,11 @@ def github_checks(runner: Runner, now: datetime) -> list[Check]:
     return checks
 
 
-def _paused_seat_checks(platform: str, roster: str) -> list[Check]:
-    paused = sorted(PAUSED_REVIEWERS & {name.strip() for name in roster.split(",")})
-    if not paused:
+def _roster_checks(platform: str, roster: str) -> list[Check]:
+    unknown = sorted({name.strip() for name in roster.split(",")} - {"", *REVIEWERS})
+    if not unknown:
         return []
-    return [Check("FAIL", f"{platform}: AI_REVIEW_REVIEWERS names paused reviewers {paused}")]
+    return [Check("FAIL", f"{platform}: AI_REVIEW_REVIEWERS names unknown reviewers {unknown}")]
 
 
 def gitlab_checks(runner: Runner) -> list[Check]:
@@ -206,9 +205,9 @@ def gitlab_checks(runner: Runner) -> list[Check]:
             )
         )
     roster = str(by_name.get("AI_REVIEW_REVIEWERS", {}).get("value", ""))
-    checks.extend(_paused_seat_checks("gitlab", roster))
-    for name in GITLAB_ISOLATION_SECRETS:
-        if name in GITLAB_SECRETS and name not in by_name:
+    checks.extend(_roster_checks("gitlab", roster))
+    for name in GITLAB_SECRETS:
+        if name not in by_name:
             checks.append(
                 Check("FAIL", f"gitlab: variable {name} is missing for environment_scope='*'")
             )

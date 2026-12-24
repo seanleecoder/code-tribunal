@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from ai_review.config import ReviewConfig, load_yaml_subset, validate_config
 from ai_review.reviewers import REVIEWERS
@@ -38,6 +39,16 @@ def config_tail() -> list[str]:
 
 
 CONFIG_TAIL = config_tail()
+
+
+def allow_disabled_seat(target: Any) -> Any:
+    """Decorate a test that needs a configuration with one seat switched off.
+
+    The registry holds exactly the minimum panel, so no accepted document can
+    disable a seat today. The code that skips or refuses a disabled seat applies
+    again as soon as a seat is added, so its tests lower the minimum by one.
+    """
+    return mock.patch("ai_review.config._MINIMUM_PANEL_REVIEWERS", 2)(target)
 
 
 def panel_filler(*occupied_reviewers: str) -> list[str]:

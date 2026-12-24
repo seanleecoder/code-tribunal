@@ -35,25 +35,15 @@ def _stdout(reviewer: str) -> str:
     return BATCH
 
 
-def _config(tmp_path: Path) -> Path:
-    """The shipped config with the opt-in Cursor seat enabled."""
-    text = SHIPPED_CONFIG_PATH.read_text()
-    disabled = "  cursor:\n    enabled: false\n"
-    assert disabled in text
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    path = tmp_path / "review.yaml"
-    path.write_text(text.replace(disabled, "  cursor:\n    enabled: true\n"))
-    return path
-
-
 def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviewer: str, returncode: int) -> dict:
-    monkeypatch.setenv("CURSOR_API_KEY", "test-not-a-credential")
     result = _AdapterResult(returncode, _stdout(reviewer), "launcher diagnostic\n")
-    code, outcome = run_captured_adapter(tmp_path, monkeypatch, reviewer, result, _config(tmp_path))
+    code, outcome = run_captured_adapter(
+        tmp_path, monkeypatch, reviewer, result, SHIPPED_CONFIG_PATH
+    )
     return {"code": code, "outcome": outcome, "status_dir": tmp_path / "out/status"}
 
 
-@pytest.mark.parametrize("reviewer", ["claude", "codex", "opencode", "cursor"])
+@pytest.mark.parametrize("reviewer", ["claude", "codex", "opencode"])
 def test_valid_answer_is_admitted_only_at_exit_zero(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviewer: str
 ) -> None:

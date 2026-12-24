@@ -11,8 +11,6 @@ from .anchors import is_sha256
 from .canary_repo_read import CANARY_REVIEW_ENV
 from .canonical import stable_json_hash
 from .reviewers import (
-    ACTIVE_REVIEWERS,
-    PAUSED_REVIEWERS,
     REVIEWER_IDS,
     REVIEWERS,
     trusted_runtime_root,
@@ -276,7 +274,7 @@ def apply_env_overrides(config: dict[str, Any]) -> None:
             effort_env = os.environ.get(f"{prefix}EFFORT")
             if effort_env is not None and effort_env.strip():
                 effort = effort_env.strip()
-                if effort == "unset" and name in REVIEWERS and REVIEWERS[name].supports_effort:
+                if effort == "unset":
                     reviewer["effort"] = None
                 else:
                     reviewer["effort"] = effort
@@ -381,16 +379,7 @@ def load_config(path: str | Path) -> ReviewConfig:
     path = Path(path)
     config = _with_reviewer_defaults(load_yaml_subset(path.read_text(encoding="utf-8")))
     apply_env_overrides(config)
-    resolved = validate_config(config)
-    # Checked where prepare resolves policy, so it covers the YAML and the roster
-    # variable. Later stages consume the prepared document.
-    if paused := sorted(PAUSED_REVIEWERS & set(enabled_reviewers(resolved))):
-        raise ConfigError(
-            f"reviewers {paused} are paused because the reviewer image does not contain "
-            f"their CLI; select at least {_MINIMUM_PANEL_REVIEWERS} of "
-            f"{list(ACTIVE_REVIEWERS)} with AI_REVIEW_REVIEWERS or reviewers.<name>.enabled"
-        )
-    return resolved
+    return validate_config(config)
 
 
 def enabled_reviewers(config: ReviewConfig) -> dict[str, ReviewerConfig]:
@@ -503,11 +492,6 @@ def validate_config(config: dict[str, Any]) -> ReviewConfig:
                 f"reviewer {name} critique_timeout_seconds must be a positive integer"
             )
         effort = reviewer.get("effort")
-        if not REVIEWERS[name].supports_effort and effort is not None:
-            raise ConfigError(
-                f"reviewer {name} does not support effort; select the desired reasoning "
-                f"variant with reviewers.{name}.model or AI_REVIEW_{name.upper()}_MODEL"
-            )
         if effort is not None and (not isinstance(effort, str) or effort not in EFFORT_LEVELS):
             raise ConfigError(
                 f"reviewer {name} effort must be one of {sorted(EFFORT_LEVELS)}, got {effort!r}"

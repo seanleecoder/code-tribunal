@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 from ai_review.adapter_runner import _EXIT_ERROR
-from ai_review.config import effective_config_digest
+from ai_review.config import effective_config_digest, load_config
 from ai_review.schema import finalize_finding_batch, load_json_file, write_canonical_json
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -21,8 +21,6 @@ from support.adapter_inputs import (  # noqa: E402
     run_prepared_adapter,
     write_adapter_input_bundle,
 )
-
-from tests.support.paused_seats import load_config_allowing_paused
 
 _REPO_CONFIG = Path(__file__).resolve().parents[2] / "config" / "review.yaml"
 _SHIPPED = yaml.safe_load(_REPO_CONFIG.read_text(encoding="utf-8"))["reviewers"]
@@ -36,7 +34,6 @@ _REVIEWER_OVERRIDE_KEYS = (
     "AI_REVIEW_CODEX_EFFORT",
     "AI_REVIEW_OPENCODE_MODEL",
     "AI_REVIEW_OPENCODE_EFFORT",
-    "AI_REVIEW_CURSOR_MODEL",
 )
 
 _ENV_KEYS = [
@@ -46,8 +43,6 @@ _ENV_KEYS = [
     "AI_REVIEW_LOCAL_MOCK",
     "AI_REVIEW_ALLOW_LOCAL_MOCK",
     "AI_REVIEW_REVIEWERS",
-    "AI_REVIEW_CURSOR_MODEL",
-    "CURSOR_API_KEY",
     "AI_REVIEW_CLAUDE_MODEL",
     "AI_REVIEW_CLAUDE_EFFORT",
     "AI_REVIEW_CODEX_MODEL",
@@ -79,17 +74,17 @@ _ENV_KEYS = [
 
 
 class ProviderAdapterBehaviorTests(unittest.TestCase):
-    """Behavior that genuinely differs between the four reviewer CLIs.
+    """Behavior that genuinely differs between the three reviewer CLIs.
 
     Pinned-CLI runtime resolution, Claude's Anthropic-compatible OpenRouter route,
-    Codex config and effort flags, OpenCode's server/client and trusted ripgrep,
-    and Cursor's ask mode and disposable HOME. Behavior the shared runner
+    Codex config and effort flags, and OpenCode's server/client and trusted
+    ripgrep. Behavior the shared runner
     implements once for every seat lives in `test_reviewers.py` (per seat or per
     stage) and `test_adapter_runner.py` (once), not restated here per provider.
     """
 
     def test_shell_adapters_fail_on_missing_cli_even_with_mock_controls(self) -> None:
-        for reviewer in ("claude", "codex", "cursor"):
+        for reviewer in ("claude", "codex"):
             with self.subTest(reviewer=reviewer):
                 completed = subprocess.run(
                     ["/bin/sh", str(_ADAPTERS / f"{reviewer}.sh")],
@@ -115,7 +110,6 @@ class ProviderAdapterBehaviorTests(unittest.TestCase):
             for reviewer, cli, key in (
                 ("claude", "claude", "OPENROUTER_API_KEY"),
                 ("codex", "codex", "OPENROUTER_API_KEY"),
-                ("cursor", "cursor-agent", "CURSOR_API_KEY"),
             ):
                 executable = bin_dir / cli
                 executable.write_text("#!/bin/sh\nexit 99\n")
@@ -181,26 +175,6 @@ class ProviderAdapterBehaviorTests(unittest.TestCase):
 
     def _write_fake_cli(self, bin_dir: Path, name: str) -> None:
         cli = bin_dir / name
-        if name == "cursor-agent":
-            script = """#!/bin/sh
-args="$*"
-trace_dir="$HOME"
-mkdir -p "$trace_dir"
-printf '%s\n' "$0 $args" > "$trace_dir/cli.args"
-env | sort > "$trace_dir/cli.env"
-printf '%s\n' "$CURSOR_API_KEY" > "$trace_dir/cli.key"
-pwd > "$trace_dir/cli.pwd"
-find . -mindepth 1 > "$trace_dir/cli.tree"
-if grep -q '^<CRITIC>$'; then
-  result='{"critiques":[]}'
-else
-  result='{"findings":[]}'
-fi
-printf '%s\n' "$result"
-"""
-            cli.write_text(script, encoding="utf-8")
-            cli.chmod(cli.stat().st_mode | stat.S_IXUSR)
-            return
         if name == "claude":
             cli.write_text(
                 "#!/bin/sh\n"
@@ -314,9 +288,6 @@ for event in [
             os.environ["AI_REVIEW_LOCAL_MOCK"] = "0"
             os.environ["OPENROUTER_API_KEY"] = "sk-or-v1-test"
             os.environ["OPENROUTER_BASE_URL"] = "https://openrouter.ai/api/v1"
-            if reviewer == "cursor":
-                os.environ["AI_REVIEW_REVIEWERS"] = "claude,codex,cursor"
-                os.environ["CURSOR_API_KEY"] = "cursor-test-key"
             # For opencode the runner launches the real ai_review.opencode_client,
             # which finds the fake server here. A stand-in client would make every
             # request assertion below compare a re-implementation against itself.
@@ -355,7 +326,7 @@ for event in [
 
                     finding = _finding(1, "major", "Validate")
                     finding["location"]["path"] = "src/reviewed.py"
-                    config = load_config_allowing_paused(_REPO_CONFIG)
+                    config = load_config(_REPO_CONFIG)
                     write_canonical_json(
                         output_dir / "findings" / f"{reviewer}.json",
                         finalize_finding_batch(
@@ -371,15 +342,7 @@ for event in [
                 self.assertEqual(run_prepared_adapter(reviewer, stage), 0)
                 stage_dir = {"review": "findings", "critique": "critiques"}[stage]
                 batch = load_json_file(output_dir / stage_dir / f"{reviewer}.json")
-                if cli_name == "cursor-agent":
-                    trace_dir = output_dir / ".tmp" / "cursor-home"
-                    cli_args_path = trace_dir / "cli.args"
-                    cli_env_path = trace_dir / "cli.env"
-                    cli_key_path = trace_dir / "cli.key"
-                    cli_pwd_path = trace_dir / "cli.pwd"
-                    cli_tree_path = trace_dir / "cli.tree"
-                    expected_key = "cursor-test-key"
-                elif cli_name == "claude":
+                if cli_name == "claude":
                     cli_args_path = output_dir / "claude.args"
                     cli_env_path = output_dir / "claude.env"
                     cli_key_path = output_dir / "claude.key"
@@ -452,69 +415,6 @@ for event in [
                         os.environ.pop(key, None)
                     else:
                         os.environ[key] = value
-
-    def test_cursor_disabled_by_default_skips_without_cli_invocation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            input_dir = root / "inputs"
-            output_dir = root / "out"
-            bin_dir = root / "bin"
-            bin_dir.mkdir()
-            write_adapter_input_bundle(input_dir)
-            self._write_fake_cli(bin_dir, "cursor-agent")
-            previous = {key: os.environ.get(key) for key in _ENV_KEYS}
-            os.environ["AI_REVIEW_INPUT_DIR"] = str(input_dir)
-            os.environ["AI_REVIEW_OUTPUT_DIR"] = str(output_dir)
-            os.environ["AI_REVIEW_CONFIG"] = str(_REPO_CONFIG)
-            os.environ["AI_REVIEW_LOCAL_MOCK"] = "0"
-            os.environ["CURSOR_API_KEY"] = "cursor-test-key"
-            os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
-            try:
-                self.assertEqual(run_prepared_adapter("cursor", "review"), 0)
-                batch = load_json_file(output_dir / "findings" / "cursor.json")
-            finally:
-                for key, value in previous.items():
-                    if value is None:
-                        os.environ.pop(key, None)
-                    else:
-                        os.environ[key] = value
-
-        self.assertEqual(batch["adapter_status"], "skipped")
-        self.assertFalse((output_dir / ".tmp" / "cursor-home" / "cli.args").exists())
-
-    def test_cursor_real_path_invokes_cursor_cli(self) -> None:
-        batch, cli_args, _cli_env, meta = self._run_with_fake_cli("cursor", "cursor-agent")
-
-        self.assertEqual(batch["adapter_status"], "success")
-        self.assertEqual(batch["reviewer"], "cursor")
-        invocations = cli_args.splitlines()
-        self.assertEqual(len(invocations), 1)
-        self.assertIn("/cursor-agent -p", invocations[0])
-        self.assertIn("--output-format text", cli_args)
-        self.assertIn("--trust", cli_args)
-        self.assertIn("--sandbox disabled", cli_args)
-        self.assertIn("--mode ask", cli_args)
-        self.assertNotIn("--sandbox enabled", cli_args)
-        self.assertIn("--model composer-2.5", cli_args)
-        self.assertRegex(str(meta["cwd"]), r"/out/\.tmp/cursor-review-root\.\d+$")
-        self.assertIn("src/reviewed.py", meta["workspace_entries"])
-
-    def test_cursor_critique_runs_with_empty_working_root(self) -> None:
-        batch, cli_args, _cli_env, meta = self._run_with_fake_cli(
-            "cursor", "cursor-agent", stage="critique"
-        )
-
-        self.assertEqual(batch["adapter_status"], "success")
-        self.assertEqual(batch["schema_version"], "critique_batch.v2")
-        self.assertIn("critiques", batch)
-        invocations = cli_args.splitlines()
-        self.assertEqual(len(invocations), 1)
-        self.assertIn("/cursor-agent -p", invocations[0])
-        self.assertIn("--trust", cli_args)
-        self.assertIn("--sandbox disabled", cli_args)
-        self.assertIn("--mode ask", cli_args)
-        self.assertNotIn("--sandbox enabled", cli_args)
-        self.assertEqual(meta["workspace_entries"], set())
 
     def test_codex_real_path_invokes_codex_cli(self) -> None:
         batch, cli_args, _cli_env, meta = self._run_with_fake_cli("codex", "codex")
@@ -676,12 +576,11 @@ for event in [
         self.assertIn("ANTHROPIC_AUTH_TOKEN=sk-or-v1-test", cli_env)
         self.assertNotIn("ANTHROPIC_API_KEY=anthropic-test-key", cli_env)
 
-    def test_all_four_transports_accept_compact_nonempty_review_and_critique(self) -> None:
+    def test_all_transports_accept_compact_nonempty_review_and_critique(self) -> None:
         for seat, cli in [
             ("claude", "claude"),
             ("codex", "codex"),
             ("opencode", "opencode"),
-            ("cursor", "cursor-agent"),
         ]:
             with self.subTest(seat=seat):
                 finding = {
@@ -914,26 +813,14 @@ for event in [
         self.assertEqual(meta["workspace_entries"], set())
 
     def test_cli_reviewer_env_is_isolated_from_unrelated_secrets(self) -> None:
-        for reviewer, cli_name, key_name in (
-            ("claude", "claude", "OPENROUTER_API_KEY"),
-            ("codex", "codex", "OPENROUTER_API_KEY"),
-            ("opencode", "opencode", "OPENROUTER_API_KEY"),
-            ("cursor", "cursor-agent", "CURSOR_API_KEY"),
-        ):
+        for reviewer in ("claude", "codex", "opencode"):
             with self.subTest(reviewer=reviewer):
-                _batch, _cli_args, cli_env, meta = self._run_with_fake_cli(reviewer, cli_name)
+                _batch, _cli_args, cli_env, meta = self._run_with_fake_cli(reviewer, reviewer)
                 output = Path(str(meta["input_dir"])).parent / "out"
                 self.assertIn(f"HOME={output}/.tmp/{reviewer}-home\n", cli_env)
                 self.assertNotIn("/tmp/host-home", cli_env)
 
-                if key_name == "OPENROUTER_API_KEY":
-                    self.assertIn("OPENROUTER_API_KEY=sk-or-v1-test", cli_env)
-                    self.assertNotIn("CURSOR_API_KEY=", cli_env)
-                else:
-                    self.assertIn("CURSOR_API_KEY=cursor-test-key", cli_env)
-                    self.assertNotIn("OPENROUTER_API_KEY=", cli_env)
-                    self.assertNotIn("OPENROUTER_BASE_URL=", cli_env)
-                    self.assertNotIn("ANTHROPIC_BASE_URL=", cli_env)
+                self.assertIn("OPENROUTER_API_KEY=sk-or-v1-test", cli_env)
                 for forbidden in (
                     "GITLAB_TOKEN",
                     "GITLAB_READ_TOKEN",

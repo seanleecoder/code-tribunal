@@ -40,6 +40,7 @@ from support.adapter_inputs import (  # noqa: E402
     run_prepared_adapter,
     write_adapter_input_bundle,
 )
+from support.config_yaml import allow_disabled_seat  # noqa: E402
 
 _AI_REVIEW_ROOT = Path(__file__).resolve().parents[2]
 _SHIPPED_CONFIG = _AI_REVIEW_ROOT / "config" / "review.yaml"
@@ -48,8 +49,8 @@ _GITLAB_TEMPLATE = _AI_REVIEW_ROOT / "ci" / "review.gitlab-ci.yml"
 
 
 class ReviewerRegistryTests(unittest.TestCase):
-    def test_registry_is_exactly_the_supported_four_seats(self) -> None:
-        self.assertEqual(REVIEWER_IDS, {"claude", "codex", "opencode", "cursor"})
+    def test_registry_is_exactly_the_supported_seats(self) -> None:
+        self.assertEqual(REVIEWER_IDS, {"claude", "codex", "opencode"})
         self.assertEqual(
             {definition.reviewer_id for definition in REVIEWERS.values()},
             REVIEWER_IDS,
@@ -101,14 +102,13 @@ class ReviewerRegistryTests(unittest.TestCase):
             with self.subTest(adapter_path=adapter_path), self.assertRaises(ReviewerRegistryError):
                 resolve_adapter_path(replace(definition, adapter_path=adapter_path))
 
-    def test_all_seats_support_both_stages_and_only_cursor_rejects_effort(self) -> None:
+    def test_all_seats_support_both_stages(self) -> None:
         for reviewer_id, definition in REVIEWERS.items():
             with self.subTest(reviewer=reviewer_id):
                 self.assertEqual(definition.supported_stages, {"review", "critique"})
-                self.assertEqual(definition.supports_effort, reviewer_id != "cursor")
 
     def test_adapter_environment_copies_exact_registry_credentials(self) -> None:
-        all_credentials = {"OPENROUTER_API_KEY", "CURSOR_API_KEY", "ANTHROPIC_API_KEY"}
+        all_credentials = {"OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"}
         source = {name: f"secret-for-{name}" for name in all_credentials}
         source.update(
             {
@@ -169,7 +169,6 @@ class ReviewerRegistryTests(unittest.TestCase):
         expected_by_kind = {
             "anthropic_openrouter": {"ANTHROPIC_BASE_URL": _ANTHROPIC_OPENROUTER_BASE_URL},
             "openrouter": {"OPENROUTER_BASE_URL": _OPENROUTER_BASE_URL},
-            "cursor_backend": {},
         }
         self.assertEqual(
             {definition.endpoint_kind for definition in REVIEWERS.values()},
@@ -287,7 +286,7 @@ class ReviewerAdapterContractTests(unittest.TestCase):
     validation before spawn, timeout process-group termination, and the malformed and
     valid output paths. Behavior that genuinely differs between the CLIs -- Claude's
     Anthropic-compatible OpenRouter routing, Codex config/effort flags, OpenCode's
-    server and trusted ripgrep, Cursor's ask mode and disposable HOME -- lives in
+    server and trusted ripgrep -- lives in
     `test_openrouter_adapters.py`.
     """
 
@@ -342,8 +341,7 @@ class ReviewerAdapterContractTests(unittest.TestCase):
     def test_every_seat_runs_mock_with_its_codec_without_a_cli(self) -> None:
         """Each mock emits its seat's transport and the active stage's root.
 
-        The roster is authored per seat because the shipped default leaves cursor
-        off, and config enforces a floor of three enabled seats. Both stages must
+        Both stages must
         work through the selected codec and their shared normalization path.
         """
         for reviewer in sorted(REVIEWER_IDS):
@@ -359,7 +357,6 @@ class ReviewerAdapterContractTests(unittest.TestCase):
                         reviewer,
                         stage,
                         env={
-                            "AI_REVIEW_REVIEWERS": _roster_enabling(reviewer),
                             "AI_REVIEW_LOCAL_MOCK": "1",
                             "AI_REVIEW_ALLOW_LOCAL_MOCK": "true",
                             "AI_REVIEW_MOCK_SCENARIO": "blocking",
@@ -404,16 +401,13 @@ class ReviewerAdapterContractTests(unittest.TestCase):
                 )
             self.assertEqual(batch["adapter_status"], expected_status)
 
+    @allow_disabled_seat
     def test_disabled_seat_writes_a_skipped_artifact_without_spawning_a_cli(self) -> None:
         """Per seat AND per stage: both axes are load-bearing here.
 
         `enabled` is a per-seat key, and `_output_file(stage, reviewer)` puts the
         skipped artifact on a stage-dependent path with a stage-dependent schema, so
-        neither axis can be collapsed without losing a real path. Eight cases is the
-        smallest set that covers them.
-
-        The roster names the other three seats, which both disables the seat under
-        test and satisfies the three-enabled-seat floor `config.py` enforces.
+        neither axis can be collapsed without losing a real path.
         """
         for reviewer in sorted(REVIEWER_IDS):
             for stage, schema_version in (
@@ -440,7 +434,7 @@ class ReviewerAdapterContractTests(unittest.TestCase):
     def test_unsupported_stage_is_refused_from_the_registry(self) -> None:
         """One registry-level case, not a matrix: the path is unreachable per seat.
 
-        `supported_stages` is `_ALL_STAGES` for all four seats today, so looping over
+        `supported_stages` is `_ALL_STAGES` for every seat today, so looping over
         seats would assert nothing -- every one of them supports every stage. The
         refusal in `run_adapter()` can only be reached by narrowing a registry entry,
         which is what this does, and that is also the shape a future seat with a
@@ -470,14 +464,8 @@ class ReviewerAdapterContractTests(unittest.TestCase):
         self.assertEqual(batch["critiques"], [])
 
 
-def _roster_enabling(reviewer: str) -> str:
-    """A roster with ``reviewer`` on, padded to the three-enabled-seat floor."""
-    others = [seat for seat in sorted(REVIEWER_IDS) if seat != reviewer]
-    return ",".join([reviewer, *others[:2]])
-
-
 def _roster_disabling(reviewer: str) -> str:
-    """A roster with ``reviewer`` off and exactly the floor of seats enabled."""
+    """A roster with only ``reviewer`` off."""
     return ",".join(seat for seat in sorted(REVIEWER_IDS) if seat != reviewer)
 
 
@@ -488,10 +476,10 @@ class ReviewerConfigAndWorkflowParityTests(unittest.TestCase):
     def test_config_rejects_unknown_missing_and_removed_reviewer_keys(self) -> None:
         cases = []
         missing = copy.deepcopy(self.config)
-        del missing["reviewers"]["cursor"]
+        del missing["reviewers"]["opencode"]
         cases.append(missing)
         unknown = copy.deepcopy(self.config)
-        unknown["reviewers"]["custom"] = copy.deepcopy(unknown["reviewers"]["cursor"])
+        unknown["reviewers"]["custom"] = copy.deepcopy(unknown["reviewers"]["opencode"])
         cases.append(unknown)
         for removed_key, value in (
             ("adapter", "adapters/codex.sh"),

@@ -265,7 +265,7 @@ class BodyHashTests(unittest.TestCase):
         group["agreeing_critics"] = ["opencode"]
         group["critique_disputes"] = [
             {
-                "critic": "cursor",
+                "critic": "extra",
                 "rationale": "The caller already checks emptiness.",
                 "adjusted_severity": "minor",
             }
@@ -281,7 +281,7 @@ class BodyHashTests(unittest.TestCase):
         self.assertIn("- Merge decision: left to maintainers and downstream automation", body)
         self.assertIn("Dissent:", body)
         self.assertIn(
-            "- `cursor` disputes: (suggested severity: `minor`)\n"
+            "- `extra` disputes: (suggested severity: `minor`)\n"
             "  `The caller already checks emptiness.`",
             body,
         )
@@ -297,7 +297,7 @@ class BodyHashTests(unittest.TestCase):
         group = self._group()
         group["critique_disputes"] = [
             {
-                "critic": "cursor",
+                "critic": "extra",
                 "rationale": "The guard is already applied by the caller.",
                 "adjusted_severity": "minor",
             }
@@ -324,7 +324,7 @@ class BodyHashTests(unittest.TestCase):
         group = self._group()
         group["critique_disputes"] = [
             {
-                "critic": "cursor",
+                "critic": "extra",
                 "rationale": "d" * 70_000,
                 "adjusted_severity": None,
             }
@@ -337,7 +337,7 @@ class BodyHashTests(unittest.TestCase):
         self.assertLessEqual(len(body), platform_comment_limit("github_reviews"))
         self.assertNotIn("Dissent:", body)
         self.assertNotIn("Evidence:", body)
-        self.assertNotIn("cursor disputes:", body)
+        self.assertNotIn("extra disputes:", body)
         self.assertIn("Suggestion:\n```text\nreturn early\n```", body)
         self.assertIn(PLATFORM_TRUNCATION_NOTICE, body)
 
@@ -472,7 +472,7 @@ class BodyHashTests(unittest.TestCase):
         group["body"] = "x" * 70_000
         group["critique_disputes"] = [
             {
-                "critic": "cursor",
+                "critic": "extra",
                 "rationale": "The caller already applies the guard.",
                 "adjusted_severity": None,
             }

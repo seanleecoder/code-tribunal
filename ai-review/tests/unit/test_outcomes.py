@@ -6,7 +6,7 @@ import copy
 from pathlib import Path
 
 import pytest
-from ai_review.config import effective_config_binding
+from ai_review.config import ReviewConfig, effective_config_binding
 from ai_review.consensus_errors import ConsensusIntegrityError
 from ai_review.outcomes import admit_outcomes, load_outcomes
 from ai_review.schema import (
@@ -19,7 +19,14 @@ from ai_review.schema import (
     write_canonical_json,
 )
 
-from .test_consensus_groups import _config, _critique, _finding
+from tests.support.config_yaml import allow_disabled_seat, runtime_config
+
+from .test_consensus_groups import _critique, _finding
+
+
+@allow_disabled_seat
+def _config() -> ReviewConfig:
+    return runtime_config(lambda document: document["reviewers"]["opencode"].update(enabled=False))
 
 
 def _outcome(stage: str, status: str = "success", reviewer: str = "claude") -> dict:
@@ -130,12 +137,14 @@ def test_admission_binds_every_present_outcome(stage: str, status: str) -> None:
             config=config,
             manifest=manifest,
         )
-    disabled = _outcome(stage, status, "cursor")
+    disabled = _outcome(stage, status, "opencode")
     if status == "skipped":
-        assert admit_outcomes([("cursor", disabled)], stage=stage, config=config, manifest=manifest)
+        assert admit_outcomes(
+            [("opencode", disabled)], stage=stage, config=config, manifest=manifest
+        )
     else:
         with pytest.raises(ConsensusIntegrityError, match="disabled"):
-            admit_outcomes([("cursor", disabled)], stage=stage, config=config, manifest=manifest)
+            admit_outcomes([("opencode", disabled)], stage=stage, config=config, manifest=manifest)
 
 
 @pytest.mark.parametrize("stage", ["review", "critique"])
@@ -156,6 +165,7 @@ def test_loader_distinguishes_missing_from_invalid_delivery(tmp_path: Path, stag
             load_outcomes(tmp_path, **options)
 
 
+@allow_disabled_seat
 def test_cli_integrity_diagnostics_cannot_inject_workflow_commands(tmp_path: Path, capsys) -> None:
     from ai_review.consensus import cli
 

@@ -2,8 +2,8 @@
 
 - **Status:** Accepted; release authority amended by
   [ADR-0004](0004-simplified-release-process.md); reviewer tool policy amended
-  2026-11-17 ([below](#amendment-2026-11-17-no-shell-codex)); Cursor seat paused
-  2026-12-23 ([below](#amendment-2026-12-23-cursor-seat-paused))
+  2026-11-17 ([below](#amendment-2026-11-17-no-shell-codex)); Cursor seat retired
+  2026-12-24 ([below](#amendment-2026-12-24-cursor-seat-retired))
 - **Date:** 2026-08-22
 - **Decision:** Product boundaries and review requirements
 
@@ -18,7 +18,7 @@ visible without turning repository size or structure into an automated score.
 
 The accepted product dimensions are:
 
-- four first-party reviewers: Claude, Codex, OpenCode, and Cursor;
+- three first-party reviewers: Claude, Codex, and OpenCode;
 - one review round followed by one critique round;
 - two platforms: GitHub and GitLab;
 - one deterministic reducer as decision authority;
@@ -35,7 +35,7 @@ The accepted product dimensions are:
 - signed release tags whose canonical templates pin the released image digests as
   release authority ([ADR-0004](0004-simplified-release-process.md)).
 
-A new accepted ADR is required before adding a fifth bundled reviewer, a third
+A new accepted ADR is required before adding a fourth bundled reviewer, a third
 model stage or recursive critique, a third platform, a second state-backend
 family, a new public artifact family, dynamic plugin loading, another decision
 implementation, or another canonical workflow or release authority. This is a
@@ -52,8 +52,7 @@ migration, and deletion.
 
 First-party reviewers read repositories only through fixed, read-only tool
 policies: Claude's `Read,Grep,Glob`, OpenCode's read/glob/grep permissions,
-Cursor's ask mode with shell and writes denied, and Codex with its shell tool
-disabled. Codex needs an OS sandbox (bwrap with nested user namespaces)
+and Codex with its shell tool disabled. Codex needs an OS sandbox (bwrap with nested user namespaces)
 to confine its shell; default Docker seccomp and AppArmor profiles, and Ubuntu's
 unprivileged user-namespace restriction, block that sandbox on standard Linux
 runners. Relaxing runner kernel policy was rejected.
@@ -75,18 +74,18 @@ mechanism: the server is not configurable, discoverable or replaceable by
 consumers. Pinned CLIs remain trusted to honor documented behavior; Code
 Tribunal owns this server's containment and credential isolation.
 
-### Amendment (2026-12-23): Cursor seat paused
+### Amendment (2026-12-24): Cursor seat retired
 
-The reviewer image no longer ships the Cursor CLI, because the CLI is proprietary
-and has no confirmed redistribution licence. The registry marks the seat `paused`.
-Cursor remains one of the four first-party reviewers, so its definition, adapter,
-template jobs and credential isolation stay, but no panel can use it: prepare
-rejects any configuration that enables it. The Candidate Canary runs every seat
-that is not paused, which is currently Claude, Codex and OpenCode.
+Cursor was the fourth first-party reviewer. Its CLI is proprietary and has no
+confirmed redistribution licence, so release 4.0.0 removed it from the image and
+paused the seat. The seat is now retired, and its definition, adapter, template jobs,
+settings and credential are gone. A configuration that names `cursor` fails prepare
+like any other unknown reviewer.
 
-The pause is temporary compatibility path COMPAT-015 and is reviewed on 2027-03-31.
-Replacing the seat, fetching its CLI at job time, or retiring it needs a further
-amendment.
+Three seats remain and a panel needs at least three, so every seat must be enabled.
+A run that loses one seat can still surface findings, because two supporters remain.
+
+Adding a reviewer, including a replacement for Cursor, needs a new ADR.
 
 ## Sources of truth
 

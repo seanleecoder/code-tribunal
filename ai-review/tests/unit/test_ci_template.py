@@ -61,7 +61,7 @@ def _is_packaged_runtime() -> bool:
     return os.environ.get(_PACKAGED_RUNTIME_ENV) == "1"
 
 
-def _cursor_publish_workflow_skip_reason(workflow_path: Path) -> str | None:
+def _publish_workflow_skip_reason(workflow_path: Path) -> str | None:
     """Return a skip reason only when a packaged runtime lacks the publish workflow.
 
     Raise AssertionError if the marker is set with the checkout workflow present,
@@ -603,7 +603,7 @@ class GitLabCiTemplateTests(unittest.TestCase):
                     rf"{_PACKAGED_RUNTIME_ENV}=1 contradicts a checkout that contains",
                 ),
             ):
-                _cursor_publish_workflow_skip_reason(workflow_path)
+                _publish_workflow_skip_reason(workflow_path)
 
     def test_image_dockerfiles_do_not_copy_github_metadata(self) -> None:
         for dockerfile in _IMAGE_DOCKERFILES:
@@ -650,15 +650,6 @@ class GitLabCiTemplateTests(unittest.TestCase):
         self.assertIn('"$resolved" --version', text)
         self.assertNotIn("opencode --pure run --help 2>&1 | grep -F -- '--title'", text)
 
-    def test_reviewer_image_does_not_ship_the_cursor_cli(self) -> None:
-        text = _REVIEWER_DOCKERFILE.read_text(encoding="utf-8")
-
-        self.assertNotIn("downloads.cursor.com", text)
-        self.assertNotRegex(text, r"(?m)^COPY .*cursor")
-        self.assertIn(
-            "if command -v cursor-agent >/dev/null || [ -e /usr/local/cursor-agent ]; then", text
-        )
-
     def test_templates_do_not_reference_antigravity_or_agy(self) -> None:
         text = "\n".join(
             [
@@ -693,9 +684,9 @@ class GitLabCiTemplateTests(unittest.TestCase):
         ):
             self.assertNotRegex(text, rf"(?m)^\s+{secret}:\s*\${secret}\s*$")
 
-    def test_gitlab_review_and_critique_are_four_seat_matrices(self) -> None:
+    def test_gitlab_review_and_critique_are_full_panel_matrices(self) -> None:
         template = yaml.safe_load(_CI_TEMPLATE.read_text(encoding="utf-8"))
-        expected = ["claude", "codex", "opencode", "cursor"]
+        expected = ["claude", "codex", "opencode"]
         controls = {
             "AI_REVIEW_LOCAL_MOCK": "0",
         }
@@ -708,7 +699,6 @@ class GitLabCiTemplateTests(unittest.TestCase):
                 self.assertEqual(matrix, [{"REVIEWER": expected}])
                 variables = template[shared_name]["variables"]
                 self.assertLessEqual(controls.items(), variables.items())
-                self.assertNotIn("AI_REVIEW_CURSOR_ENABLED", variables)
 
     def test_matrix_dependencies_are_aggregate_and_never_optional_per_seat(self) -> None:
         template = yaml.safe_load(_CI_TEMPLATE.read_text(encoding="utf-8"))
@@ -822,7 +812,6 @@ class GitHubActionsTemplateTests(unittest.TestCase):
             "AI_REVIEW_CLAUDE_MODEL": "${{ vars.AI_REVIEW_CLAUDE_MODEL || '' }}",
             "AI_REVIEW_CODEX_MODEL": "${{ vars.AI_REVIEW_CODEX_MODEL || '' }}",
             "AI_REVIEW_OPENCODE_MODEL": "${{ vars.AI_REVIEW_OPENCODE_MODEL || '' }}",
-            "AI_REVIEW_CURSOR_MODEL": "${{ vars.AI_REVIEW_CURSOR_MODEL || '' }}",
             "AI_REVIEW_REVIEWERS": "${{ vars.AI_REVIEW_REVIEWERS || '' }}",
             "AI_REVIEW_CLAUDE_EFFORT": "${{ vars.AI_REVIEW_CLAUDE_EFFORT || '' }}",
             "AI_REVIEW_CODEX_EFFORT": "${{ vars.AI_REVIEW_CODEX_EFFORT || '' }}",
@@ -839,7 +828,6 @@ class GitHubActionsTemplateTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(step["env"][name], expression)
                 self.assertNotIn(name, workflow["env"])
-        self.assertNotIn("AI_REVIEW_CURSOR_EFFORT", text)
         self.assertNotIn("AI_REVIEW_PANEL_GROUPING_SEMANTIC_ENABLED", text)
         self.assertNotIn("AI_REVIEW_PANEL_GROUPING_SEMANTIC_THRESHOLD", text)
         self.assertNotIn("AI_REVIEW_STATE_BACKEND", text)
@@ -993,19 +981,6 @@ class GitHubActionsTemplateTests(unittest.TestCase):
         self.assertIn("pattern: ai-review-critique-*", consensus)
         self.assertIn("needs: [prepare, review, critique]", consensus)
         self.assertEqual(text.count('AI_REVIEW_LOCAL_MOCK: "0"'), 2)
-        # The Cursor credential reaches exactly one matrix entry, and only when
-        # Cursor is on the panel. Dropping `matrix.reviewer == 'cursor'` would put
-        # the key in every seat's job environment.
-        conditional_cursor_secret = (
-            "CURSOR_API_KEY: ${{ matrix.reviewer == 'cursor' "
-            "&& contains(vars.AI_REVIEW_REVIEWERS, 'cursor') "
-            "&& secrets.CURSOR_API_KEY || '' }}"
-        )
-        self.assertEqual(text.count(conditional_cursor_secret), 2)
-        # No unconditional or matrix-blind form may survive anywhere in the file.
-        self.assertNotIn("CURSOR_API_KEY: ${{ (contains(", text)
-        self.assertNotIn("CURSOR_API_KEY: ${{ vars.", text)
-        self.assertNotIn("CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}", text)
         self.assertEqual(
             text.count("AI_REVIEW_REVIEWERS: ${{ vars.AI_REVIEW_REVIEWERS || '' }}"),
             1,

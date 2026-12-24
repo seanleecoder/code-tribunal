@@ -15,21 +15,21 @@ must retain `schema_version: review_config.v4`.
 
 ### Reviewers
 
-`reviewers.<name>` is repeated for `claude`, `codex`, `opencode`, and `cursor`.
+`reviewers.<name>` is repeated for `claude`, `codex`, and `opencode`.
 Custom YAML may omit seats and individual fields: the shipped YAML supplies
-their defaults, including disabled seats. The resolved roster always contains all
-four first-party seats. They share the same deployment contract; see
-[Choosing the panel](#choosing-the-panel) for how to select which of them vote.
-Adapter paths, credential names, endpoint families, real-provider controls, effort
-support, and supported stages are fixed by the trusted image's first-party reviewer
+their defaults. The resolved configuration always contains all three first-party
+seats. They share the same deployment contract; see
+[Choosing the panel](#choosing-the-panel).
+Adapter paths, credential names, endpoint families, real-provider controls,
+and supported stages are fixed by the trusted image's first-party reviewer
 registry; they are not operator configuration.
 
 | Key | Type/default | Meaning |
 |---|---|---|
 | `schema_version` | string, `review_config.v4` | Configuration contract version; no other value is accepted. |
-| `reviewers.<name>.enabled` | boolean | Whether the seat participates. Defaults: Claude/Codex/OpenCode true, Cursor false. Usually set through `AI_REVIEW_REVIEWERS` rather than per seat. |
+| `reviewers.<name>.enabled` | boolean | Whether the seat participates. Default `true` for every seat. Prepare rejects a panel of fewer than three, so all three must currently stay `true`. |
 | `reviewers.<name>.model` | string | Provider model identifier passed to the adapter. A Codex model must be in the pinned Codex CLI's bundled catalog: for any other model Codex falls back to default metadata, and the seat fails closed as `model_error`. |
-| `reviewers.<name>.effort` | enum, optional | `low`, `medium`, `high`, `xhigh`, or `max`; Claude, Codex, and OpenCode forward all levels unchanged to their provider-specific effort setting. Provider/model rejection fails the reviewer rather than falling back silently. Cursor accepts only null effort; choose its model variant instead. |
+| `reviewers.<name>.effort` | enum, optional | `low`, `medium`, `high`, `xhigh`, or `max`; Claude, Codex, and OpenCode forward all levels unchanged to their provider-specific effort setting. Provider/model rejection fails the reviewer rather than falling back silently. |
 | `reviewers.<name>.timeout_seconds` | positive integer, `1800` | Whole review process-group timeout. The summary's run details show it as each review job's limit and mark a job that used at least 80% of it. |
 | `reviewers.<name>.critique_timeout_seconds` | positive integer, optional (`900`) | Whole critique process-group timeout. Omitting it resolves to 900 seconds regardless of `timeout_seconds`, so the 20-minute CI ceiling is respected. |
 | `reviewers.<name>.max_findings` | integer, `50` | Maximum valid findings retained after every candidate is normalized and checked, before consensus grouping. Valid findings it cuts are reported as "omitted by the per-seat cap" in the summary's review health and grade the run `degraded`; malformed drops are counted separately. |
@@ -60,32 +60,16 @@ Rules, all enforced at config load with a loud `ConfigError`:
   clean one.
 - Unknown or duplicated reviewer names are rejected, so a typo cannot silently
   shrink the panel.
-- The resolved configuration contains exactly the four first-party reviewer keys.
-  Unknown names are rejected. Omitted seats inherit shipped defaults; use
-  `enabled: false` or the roster variable to disable one.
-- A paused seat cannot be enabled. Cursor is currently paused.
+- The resolved configuration contains exactly the three first-party reviewer keys.
+  Unknown names are rejected. Omitted seats inherit shipped defaults.
+- With three seats and a minimum of three, every seat must be enabled. The roster
+  controls take effect again if a seat is added.
 - `AI_REVIEW_REVIEWERS` is the only environment-level panel selector. The YAML
   `enabled` values provide the default when it is unset. Retired per-seat
   `AI_REVIEW_<REVIEWER>_ENABLED` variables fail prepare like any other unknown
   `AI_REVIEW_` variable.
-- Each selected seat needs the credential fixed for it by the trusted image:
-  `OPENROUTER_API_KEY` for Claude, Codex, and OpenCode, or `CURSOR_API_KEY` for
-  Cursor. If it is absent, that seat fails and the panel degrades. The canonical
-  GitHub workflow supplies `CURSOR_API_KEY` only to the Cursor matrix entry and
-  only when Cursor is on the roster; GitLab
-  [differs](#credentials).
-
-Cursor is off in the shipped roster because its backend is a second egress
-destination, not because it ranks below the other seats: prompts, diffs, and any
-snapshot content it reads reach Cursor rather than OpenRouter (the
-[egress exception](../ai-review/images/SUPPLY_CHAIN.md#cursor-cli-egress-exception)).
-Enable it only if you deliberately accept that path; `AI_REVIEW_CURSOR_MODEL`
-selects its model.
-
-**Cursor is paused.** Reviewer images after 3.1.3 do not contain the Cursor CLI.
-Prepare fails if `AI_REVIEW_REVIEWERS` names `cursor` or, without a roster, the YAML
-enables it. Use `claude,codex,opencode`, or leave the variable unset; see the
-[decision](improvement-specs/README.md#cursor-image-decision-2026-12-23).
+- Every seat needs `OPENROUTER_API_KEY`. If it is absent, the seats fail and the
+  run reports a failed panel.
 
 Prepare captures the roster in the effective-config digest. Set it at
 repository/project or group scope so prepare receives it. Later job environments
@@ -150,7 +134,6 @@ for stronger review quality.
 | Claude | `anthropic/claude-haiku-5.5` | `low` | yes |
 | Codex | `openai/gpt-6-luna` | `low` | yes |
 | OpenCode | `deepseek/deepseek-v4.1-flash-1017` | `low` | yes |
-| Cursor | `composer-2.5` | named-model default | no |
 
 Each release's Candidate Canary panel runs real review and critique on the release
 images with the shipped efforts, and its summary records each seat's model; see
@@ -165,12 +148,12 @@ Model recommendations last reviewed: 2026-11-15.
 Choose one complete profile at project/repository scope so prepare captures it. Set the model override and the
 effort override for each enabled seat; a model-only override inherits YAML effort (see
 [effort inheritance and clearing](#effort-inheritance-and-clearing)).
-Each cell is `model` / `effort`; Cursor is optional.
+Each cell is `model` / `effort`.
 
-| Profile | Claude | Codex | OpenCode | Cursor optional |
-|---|---|---|---|---|
-| **Budget** | `anthropic/claude-haiku-5.5` / `xhigh` | `openai/gpt-6.1-terra` / `high` | `google/gemini-4-hydrogen` / `medium` | `composer-2.5` |
-| **Value / Balance** | `anthropic/claude-sonnet-5.5` / `high` | `openai/gpt-6.1-sol` / `high` | `google/gemini-4-hydrogen` / `high` | `grok-4.7-medium` |
+| Profile | Claude | Codex | OpenCode |
+|---|---|---|---|
+| **Budget** | `anthropic/claude-haiku-5.5` / `xhigh` | `openai/gpt-6.1-terra` / `high` | `google/gemini-4-hydrogen` / `medium` |
+| **Value / Balance** | `anthropic/claude-sonnet-5.5` / `high` | `openai/gpt-6.1-sol` / `high` | `google/gemini-4-hydrogen` / `high` |
 
 Use the corresponding `AI_REVIEW_<REVIEWER>_MODEL` and
 `AI_REVIEW_<REVIEWER>_EFFORT` variables from the environment-variable table
@@ -178,27 +161,14 @@ below. Gemini 4 Hydrogen uses the existing OpenCode → OpenRouter route and
 `OPENROUTER_API_KEY`.
 
 For more review quality, raise Claude Sonnet 5.5 to `xhigh` or `max` or GPT-6.1
-Sol to `xhigh`, or choose a higher-effort Cursor variant such as `grok-4.7-xhigh`.
-Cursor selectors change between CLI releases: resolve the exact one with
-`cursor-agent --list-models` on the CLI in the image, as the
-[Cursor model-specific check](evidence/RUNBOOK.md#cursor-model-specific-check)
-describes.
-Cursor has no separate Code Tribunal effort variable;
-reasoning depth is encoded in the model variant. Keep `composer-2.5` for smoke
-and compatibility. `auto` remains a supported operator override, but should not
-be used for reproducible CI or evidence.
+Sol to `xhigh`.
 
 Recommendations do not establish release validation: Haiku 5.5 at `xhigh`,
-GPT-6.1 Terra, Gemini 4 Hydrogen and the Grok 4.7 variants have no live evidence
-on the current pins (an earlier Grok route canary is at
-[`v2.0.3`](https://github.com/seanleecoder/code-tribunal/tree/v2.0.3/docs/evidence)).
+GPT-6.1 Terra and Gemini 4 Hydrogen have no live evidence on the current pins.
 Check reviewer timeouts when raising effort.
 Before claiming one validated, run a real review and critique with no silent
 fallback: a
-[route panel](evidence/RUNBOOK.md#effort-routes-and-the-three-seat-default-smoke)
-for the Claude, Codex and OpenCode seats, and the
-[Cursor model-specific check](evidence/RUNBOOK.md#cursor-model-specific-check) for
-Grok.
+[route panel](evidence/RUNBOOK.md#effort-routes-and-the-three-seat-default-smoke).
 
 ### Panel
 
@@ -308,11 +278,10 @@ artifacts.
 
 | Variable | Default/source | Scope and validation |
 |---|---|---|
-| `AI_REVIEW_REVIEWERS` | unset (YAML `enabled` values) | The only environment-level panel selector. A comma-separated roster enables exactly those seats and disables the rest. Three or four seats; unknown or duplicated names are rejected. See [Choosing the panel](#choosing-the-panel). |
+| `AI_REVIEW_REVIEWERS` | unset (YAML `enabled` values) | The only environment-level panel selector. A comma-separated roster of at least three seats, so currently only `claude,codex,opencode`. Unknown or duplicated names are rejected. See [Choosing the panel](#choosing-the-panel). |
 | `AI_REVIEW_CLAUDE_MODEL` | YAML model | Non-empty string; model identifier characters are adapter-validated. |
 | `AI_REVIEW_CODEX_MODEL` | YAML model | Same. |
 | `AI_REVIEW_OPENCODE_MODEL` | YAML model | Same. |
-| `AI_REVIEW_CURSOR_MODEL` | `composer-2.5` (YAML) | Cursor model selector; effort is encoded in the model variant. `auto` remains a supported operator override that delegates model choice to Cursor. Use an exact slug for reproducible CI and model-specific evidence. |
 | `AI_REVIEW_CLAUDE_EFFORT` | `low` (YAML) | Closed effort enum, or `unset`; see [effort inheritance and clearing](#effort-inheritance-and-clearing). |
 | `AI_REVIEW_CODEX_EFFORT` | `low` (YAML) | Closed enum; `low`, `medium`, `high`, `xhigh`, and `max` reach Codex as `model_reasoning_effort`, or `unset`; see [effort inheritance and clearing](#effort-inheritance-and-clearing). The selected model route must accept the level; forwarding does not probe provider compatibility. |
 | `AI_REVIEW_OPENCODE_EFFORT` | `low` (YAML) | Closed enum; `low`, `medium`, `high`, `xhigh`, and `max` reach OpenCode unchanged as `reasoningEffort`, or `unset`; see [effort inheritance and clearing](#effort-inheritance-and-clearing). The selected model route must accept the forwarded level; provider rejection fails the reviewer. |
@@ -327,8 +296,7 @@ do model-only overrides: changing only `AI_REVIEW_CODEX_MODEL` retains the
 shipped `low`. The trimmed, lowercase value `unset` removes YAML effort for
 Claude, Codex, and OpenCode, so the adapter omits the provider setting. It is an
 instruction to resolve effort to null before validation, never a provider effort value:
-YAML `effort: unset` is invalid. Cursor rejects `AI_REVIEW_CURSOR_EFFORT`,
-including `unset`; choose its model variant instead.
+YAML `effort: unset` is invalid.
 
 For example, to change Codex's model while using its provider default effort:
 
@@ -346,7 +314,6 @@ only affects a subsequent run.
 |---|---|---|
 | `OPENROUTER_API_KEY` | reviewer jobs only | OpenRouter authentication for Claude/Codex/OpenCode. |
 | `ANTHROPIC_AUTH_TOKEN` | Claude adapter internal | Derived unconditionally by the Claude adapter from `OPENROUTER_API_KEY`; do not configure it as the seat credential. |
-| `CURSOR_API_KEY` | Cursor reviewer/critique job only | Cursor authentication and separate egress destination. The canonical GitHub workflow gates it on `matrix.reviewer == 'cursor'`, so the other seats' jobs never carry it. |
 | `GITLAB_TOKEN` | trusted prepare/post jobs | GitLab API access with `api` scope. |
 | `GITHUB_TOKEN` | trusted prepare/post jobs | GitHub API access supplied by Actions. |
 | `GH_TOKEN` | trusted GitHub prepare/post jobs | Local or custom-workflow fallback when `GITHUB_TOKEN` is absent. |
@@ -358,8 +325,8 @@ environment from scratch and copies only the credentials declared by the trusted
 first-party registry.
 
 Do not read it as a description of job-level secret scoping, which differs by
-platform. The canonical GitHub workflow gates `CURSOR_API_KEY` on the matrix
-entry, but passes `OPENROUTER_API_KEY` to all four reviewer jobs. The GitLab
+platform. The canonical GitHub workflow passes `OPENROUTER_API_KEY` only to the
+reviewer and critique jobs. The GitLab
 template injects no credentials at all — project and group CI/CD variables are
 inherited by every job in the pipeline. On GitLab the adapter environment is
 therefore the only boundary, not a second layer behind a job-level one.
@@ -384,8 +351,7 @@ setting one has no effect, because an ambient value is overridden rather than
 rejected. Native Anthropic routing is not supported.
 
 Prepare rejects unsupported `AI_REVIEW_` names, including typos and removed
-controls, with one unknown-variable diagnostic. Cursor effort is unsupported;
-choose its model variant. Migration instructions are [below](#migrate-to-30).
+controls, with one unknown-variable diagnostic. Migration instructions are [below](#migrate-to-30).
 
 ### Template and internal runtime variables
 
@@ -412,7 +378,7 @@ override them in merge-request-controlled configuration.
 | `AI_REVIEW_STAGE` | `review` or `critique` inside dispatch. |
 | `AI_REVIEW_MODEL` | Effective model passed to one adapter. |
 | `ANTHROPIC_BASE_URL` | Pinned Claude egress route, set by the runner to `https://openrouter.ai/api` (OpenRouter's Anthropic-compatible base — the Claude CLI has no other endpoint knob). Not read from the environment; an ambient value is overridden. |
-| `OPENROUTER_BASE_URL` | Pinned Codex egress route, set by the runner to `https://openrouter.ai/api/v1`. Not read from the environment; an ambient value is overridden. OpenCode reads no endpoint variable: the same constant is a literal in its generated configuration. Cursor receives no endpoint variable — its CLI exposes none to pin. |
+| `OPENROUTER_BASE_URL` | Pinned Codex egress route, set by the runner to `https://openrouter.ai/api/v1`. Not read from the environment; an ambient value is overridden. OpenCode reads no endpoint variable: the same constant is a literal in its generated configuration. |
 | `AI_REVIEW_EFFORT` | Effective effort passed to one adapter. |
 | `AI_REVIEW_RENDERED_PROMPT` | Prompt file path passed to one adapter. |
 | `XDG_CONFIG_HOME` | Disposable OpenCode configuration home, set by the OpenCode client for its server. |
@@ -436,8 +402,6 @@ surface.
 | `AI_REVIEW_CODEX_NPM_PACKAGE` | Pinned Codex package name during image build. |
 | `AI_REVIEW_OPENCODE_NPM_PACKAGE` | Pinned OpenCode package name during image build. |
 | `AI_REVIEW_ROOT_DIR` | Internal shell path to the implementation root. |
-
-Cursor Agent has no package-name variable because the image does not install it.
 
 ## Stage visibility and integrity
 

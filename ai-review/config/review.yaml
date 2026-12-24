@@ -2,8 +2,7 @@ schema_version: review_config.v4
 
 # Trusted image defaults. Custom configurations may omit seats and individual
 # fields; prepare fills them from this file before applying operator overrides.
-# AI_REVIEW_REVIEWERS selects at least three seats. Cursor is paused: enabling it
-# fails prepare because the reviewer image does not contain its CLI.
+# AI_REVIEW_REVIEWERS selects at least three seats.
 # Adapter paths, credentials and endpoints remain in the trusted registry.
 reviewers:
   claude:
@@ -24,13 +23,6 @@ reviewers:
     enabled: true
     model: deepseek/deepseek-v4.1-flash-1017
     effort: low
-    timeout_seconds: 1800
-    critique_timeout_seconds: 900
-    max_findings: 50
-  cursor:
-    enabled: false
-    model: composer-2.5
-    effort: null
     timeout_seconds: 1800
     critique_timeout_seconds: 900
     max_findings: 50

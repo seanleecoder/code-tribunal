@@ -24,8 +24,7 @@ hostile = load_repository_script("canary_gitlab", ROOT / "scripts/canary_gitlab.
 pipeline_trust = load_repository_script("pipeline_trust", ROOT / "scripts/pipeline_trust.py")
 TEMPLATE_SHA = "a" * 40
 # Named here, not read from the script, so a shorter production list fails a test.
-# Cursor is paused, but a consumer can still hold its key.
-ISOLATED_CREDENTIALS = ("CURSOR_API_KEY", "OPENROUTER_API_KEY", "GITLAB_TOKEN")
+ISOLATED_CREDENTIALS = ("OPENROUTER_API_KEY", "GITLAB_TOKEN")
 
 
 def _gitlab_log(lines: list[str]) -> str:
@@ -316,7 +315,7 @@ class HostileProbeTests(unittest.TestCase):
                 self.assertIn(f"HTTP {status}", written["steps"][-1]["error"])
 
     def test_a_present_credential_stops_the_probe(self) -> None:
-        for name in ("CURSOR_API_KEY", "GITLAB_TOKEN"):
+        for name in ISOLATED_CREDENTIALS:
             with self.subTest(name=name):
                 written = self._run_probe(FakeGitLab(present=(name,)))
                 self.assertEqual(

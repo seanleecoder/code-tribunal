@@ -18,9 +18,9 @@ from ai_review.config import (
     load_config,
     validate_config,
 )
-from ai_review.reviewers import ACTIVE_REVIEWERS, REVIEWERS, trusted_runtime_root
+from ai_review.reviewers import REVIEWERS, trusted_runtime_root
 
-from tests.support.paused_seats import load_config_allowing_paused
+from tests.support.config_yaml import allow_disabled_seat
 
 _REPO_CONFIG = trusted_runtime_root() / "config" / "review.yaml"
 
@@ -69,21 +69,10 @@ def test_sparse_reviewer_overrides_inherit_defaults(document, tmp_path):
     assert config.reviewers["codex"].effort is None
     assert config.reviewers["codex"].timeout_seconds == 1800
     assert config.reviewers["claude"].enabled
-    assert not config.reviewers["cursor"].enabled
-
-
-@pytest.mark.parametrize("excluded", REVIEWERS)
-def test_prepare_roster_selects_any_three_seats(tmp_path, excluded):
-    path = tmp_path / "review.yaml"
-    path.write_text(f"schema_version: {CONFIG_SCHEMA_VERSION}\n")
-    roster = ",".join(name for name in REVIEWERS if name != excluded)
-    with mock.patch.dict("os.environ", {"AI_REVIEW_REVIEWERS": roster}, clear=True):
-        config = load_config_allowing_paused(path)
-    assert set(enabled_reviewers(config)) == set(REVIEWERS) - {excluded}
 
 
 @pytest.mark.parametrize(
-    "roster", ["claude", "claude,codex", ",", "claude,codex,codex", "claude,codex,unknown"]
+    "roster", ["claude", "claude,codex", ",", "claude,codex,codex", "claude,codex,opencode,unknown"]
 )
 def test_invalid_rosters_fail(roster):
     with (
@@ -93,37 +82,33 @@ def test_invalid_rosters_fail(roster):
         load_config(_REPO_CONFIG)
 
 
-@pytest.mark.parametrize("roster", ["", "  ", ",".join(ACTIVE_REVIEWERS)])
+@pytest.mark.parametrize("roster", ["", "  ", ",".join(REVIEWERS)])
 def test_default_and_full_rosters(roster):
     with mock.patch.dict("os.environ", {"AI_REVIEW_REVIEWERS": roster}, clear=True):
         config = load_config(_REPO_CONFIG)
-    assert tuple(enabled_reviewers(config)) == ACTIVE_REVIEWERS
+    assert tuple(enabled_reviewers(config)) == tuple(REVIEWERS)
 
 
-@pytest.mark.parametrize("roster", ["claude,codex,cursor", ",".join(REVIEWERS)])
-def test_roster_naming_a_paused_seat_fails_prepare(roster):
-    with (
-        mock.patch.dict("os.environ", {"AI_REVIEW_REVIEWERS": roster}, clear=True),
-        pytest.raises(ConfigError, match=r"\['cursor'\] are paused .* AI_REVIEW_REVIEWERS"),
-    ):
-        load_config(_REPO_CONFIG)
-
-
-def test_yaml_enabling_a_paused_seat_fails_unless_the_roster_omits_it(tmp_path):
+def test_the_retired_cursor_seat_fails_as_any_unknown_setting(tmp_path):
     path = tmp_path / "review.yaml"
     path.write_text(
-        f"schema_version: {CONFIG_SCHEMA_VERSION}\nreviewers:\n  cursor:\n    enabled: true\n",
+        f"schema_version: {CONFIG_SCHEMA_VERSION}\nreviewers:\n  cursor:\n    enabled: false\n",
         encoding="utf-8",
     )
     with (
         mock.patch.dict("os.environ", {}, clear=True),
-        pytest.raises(ConfigError, match=r"\['cursor'\] are paused"),
+        pytest.raises(ConfigError, match="cursor"),
     ):
         load_config(path)
-    with mock.patch.dict(
-        "os.environ", {"AI_REVIEW_REVIEWERS": ",".join(ACTIVE_REVIEWERS)}, clear=True
+    for name, value in (
+        ("AI_REVIEW_REVIEWERS", "claude,codex,opencode,cursor"),
+        ("AI_REVIEW_CURSOR_MODEL", "composer-2.5"),
     ):
-        assert tuple(enabled_reviewers(load_config(path))) == ACTIVE_REVIEWERS
+        with (
+            mock.patch.dict("os.environ", {name: value}, clear=True),
+            pytest.raises(ConfigError, match=name),
+        ):
+            load_config(_REPO_CONFIG)
 
 
 @pytest.mark.parametrize("effort", [None, "", "  ", "xhigh", "unset", " unset "])
@@ -138,15 +123,6 @@ def test_prepare_model_effort_overrides(name, effort):
     assert config.reviewers[name].model == "provider/other"
     assert config.reviewers[name].effort == expected
     assert config_from_manifest(effective_config_binding(config)) == config
-
-
-@pytest.mark.parametrize("effort", ["high", "unset", " unset "])
-def test_cursor_rejects_separate_effort(effort):
-    with (
-        mock.patch.dict("os.environ", {"AI_REVIEW_CURSOR_EFFORT": effort}, clear=True),
-        pytest.raises(ConfigError, match="cursor does not support effort"),
-    ):
-        load_config(_REPO_CONFIG)
 
 
 @pytest.mark.parametrize("effort", ["turbo", "LOW", "Unset"])
@@ -199,7 +175,7 @@ def test_unsupported_version_has_one_actionable_diagnostic(document, version):
         ("state", "backend"),
         ("reviewers", "plugin"),
         ("reviewers.codex", "adapter"),
-        ("reviewers.cursor", "credential_variable"),
+        ("reviewers.opencode", "credential_variable"),
         ("limits", "unknown_limit"),
         ("", "security"),
         ("", "merge_gate"),
@@ -240,13 +216,20 @@ def test_stage_timeouts_are_positive_integers(document, field, value):
         validate_config(document)
 
 
-def test_resolution_threshold_is_kept_and_clamped_to_enabled_roster(document):
-    document["panel"]["min_successful_reviewers_for_resolution"] = 4
+def test_resolution_threshold_is_bounded_by_the_configured_seats(document):
+    document["panel"]["min_successful_reviewers_for_resolution"] = 3
     assert validate_config(document).panel.min_successful_reviewers_for_resolution == 3
-    for value in (0, 5, True, "2"):
+    for value in (0, 4, True, "2"):
         document["panel"]["min_successful_reviewers_for_resolution"] = value
         with pytest.raises(ConfigError, match="min_successful_reviewers_for_resolution"):
             validate_config(document)
+
+
+@allow_disabled_seat
+def test_resolution_threshold_is_clamped_to_the_enabled_roster(document):
+    document["reviewers"]["opencode"]["enabled"] = False
+    document["panel"]["min_successful_reviewers_for_resolution"] = 3
+    assert validate_config(document).panel.min_successful_reviewers_for_resolution == 2
 
 
 def test_yaml_cannot_select_a_panel_below_the_floor(document):
@@ -294,7 +277,7 @@ def test_manifest_policy_is_independent_of_downstream_environment_and_files(docu
             {
                 "AI_REVIEW_CODEX_MODEL": "changed",
                 "AI_REVIEW_POSTING_MODE": "github_reviews",
-                "AI_REVIEW_REVIEWERS": "cursor",
+                "AI_REVIEW_REVIEWERS": "claude",
                 "AI_REVIEW_CRITIQUE_ENABLED": "false",
                 "AI_REVIEW_CONFIG": "/missing/config",
                 "OPENROUTER_API_KEY": "secret-value",
@@ -324,7 +307,7 @@ def test_corrupt_manifest_config_fails_closed(document):
 @pytest.mark.parametrize(
     "mutation",
     [
-        lambda d: d["reviewers"].pop("cursor"),
+        lambda d: d["reviewers"].pop("opencode"),
         lambda d: d["reviewers"]["codex"].pop("model"),
         lambda d: d["reviewers"]["codex"].update(effort="invalid"),
         lambda d: d.update(schema_version="review_config.v3"),

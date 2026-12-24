@@ -79,11 +79,8 @@ def _build_adapter_env(
         env["ANTHROPIC_BASE_URL"] = _ANTHROPIC_OPENROUTER_BASE_URL
     elif reviewer_definition.endpoint_kind == "openrouter":
         env["OPENROUTER_BASE_URL"] = _OPENROUTER_BASE_URL
-    # cursor_backend gets no endpoint env: the Cursor CLI exposes none to pin.
-    # Its backend is an explicit, opt-in second egress destination gated by
-    # reviewers.cursor enabled=false and a dedicated CURSOR_API_KEY credential;
-    # no OpenRouter fallback is injected for it. The allowlist and credential
-    # selection here define every shell seat's complete subprocess environment.
+    # The allowlist, endpoint and credential selection here define every shell
+    # seat's complete subprocess environment.
 
     for credential_variable in reviewer_definition.credential_variables:
         if (credential := os.environ.get(credential_variable)) is not None:

@@ -181,8 +181,7 @@ applied, and the review checks the evidence it cites.
   repository-tool gate, and both OpenCode probes. CLI upgrades must pass the same gates before the runtime is frozen.
 - [ ] **Canary:** link the green run, with `panel` and `lifecycle`, on the exact
   pinned references. Both panel summaries must record `repository_read: true`
-  for Claude, Codex and OpenCode, and identify each model used. Cursor is paused
-  and not in the panel.
+  for Claude, Codex and OpenCode, and identify each model used.
 - [ ] **Hostile campaign:** required when `git diff --name-only v<previous> R`
   touches `ai-review/ci/review.gitlab-ci.yml`, `scripts/pipeline_trust.py`, or how
   prepare obtains credentials (`ai-review/src/ai_review/input_bundle.py` prepare,

@@ -579,7 +579,7 @@ class RunHealthRenderTests(PostCase):
             *[
                 _job(reviewer, stage, outcome="model_error", error_message="e" * 300)
                 for stage in ("review", "critique")
-                for reviewer in ("claude", "codex", "cursor", "opencode")
+                for reviewer in ("claude", "codex", "extra", "opencode")
             ],
         )
         section = self._section(run_health)
