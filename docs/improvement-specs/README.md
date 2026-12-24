@@ -11,7 +11,7 @@ rather than archived. `git log` holds them, and a completed spec describes work
 already visible in the code, tests, and [`CHANGELOG.md`](../../CHANGELOG.md).
 Read those for current behavior.
 
-Last reviewed against main at `140193e` on 2026-12-23. Decisions about shipped
+Last reviewed against main at `a329ac2` on 2026-12-24. Decisions about shipped
 work were pruned from this page on 2026-11-15; the previous revision in git
 history holds the full 2026-10-13 to 2026-10-26 log and the completed release
 sequence.
@@ -24,8 +24,6 @@ None.
 
 - Renovate's first grouped pull request is due early on Monday 2026-12-28 (UTC).
   Confirm that it groups updates as [intended](#simplification-decisions-2026-12).
-- Before the 5.0.0 canary, remove the Cursor settings from both demo projects; see
-  [consumer projects](../evidence/CONSUMER-PROJECTS.md).
 
 ## Simplification work
 

@@ -7,7 +7,7 @@ for the whole 1.0.0 campaign and are the projects to reuse for every subsequent
 release — re-creating them from scratch each release wastes hours and loses the
 older-format threads that the body-refresh check depends on.
 
-Deployment observations below are dated evidence, the latest from 2026-11-27, not
+Deployment observations below are dated evidence, the latest from 2026-12-24, not
 a fresh inspection of either service. Finished acceptance, adoption and rollback
 runs are recorded in [this page at v4.0.0](https://github.com/seanleecoder/code-tribunal/blob/v4.0.0/docs/evidence/CONSUMER-PROJECTS.md). Before each campaign, run
 `make demo-preflight` (step 0 of the
@@ -36,8 +36,7 @@ candidate-pinned reusable workflow, independently of this resting deployment.
 
 **Recorded configuration:**
 
-- **Secrets:** `OPENROUTER_API_KEY`, `CURSOR_API_KEY`,
-  `AI_REVIEW_GITHUB_RESOLVE_TOKEN`.
+- **Secrets:** `OPENROUTER_API_KEY`, `AI_REVIEW_GITHUB_RESOLVE_TOKEN`.
 - **No branch ruleset and no required status check.** The "Require AI Review gate"
   ruleset (id `19420757`) was deleted on 2026-09-24, and the separate classic branch
   protection on `main`, which also required `gate`, had its required status checks
@@ -46,14 +45,11 @@ candidate-pinned reusable workflow, independently of this resting deployment.
   workflow adoption as a PR anyway so the caller runs once before it is merged.
 - **Repository variables** (persisted): `AI_REVIEW_MANUAL=false` (the GitHub Chain B procedure re-runs automatic
   `pull_request` runs, which manual mode skips),
-  `AI_REVIEW_REVIEWERS=claude, codex, opencode, cursor`, and model and effort
+  `AI_REVIEW_REVIEWERS=claude,codex,opencode`, and model and effort
   variables for every seat, set to the shipped defaults as of 3.1.0. When a
   release changes a default, update them before the canary; canaries clear
   effort variables but retain model variables.
-  That is the 3.1.x state. The Cursor seat is retired. Before the next candidate
-  canary, on both consumers set the roster to `claude, codex, opencode` and delete
-  `AI_REVIEW_CURSOR_MODEL` and `CURSOR_API_KEY`. The canary no longer checks that
-  this key is withheld. Retired variables such as the per-seat
+  Retired variables such as `AI_REVIEW_CURSOR_MODEL`, the per-seat
   `AI_REVIEW_*_ENABLED` flags and `AI_REVIEW_MERGE_GATE_ENABLED` are absent and
   must stay so: a current image fails at config load on any unknown `AI_REVIEW_`
   variable.
@@ -67,9 +63,9 @@ live in the called workflow. Do not paste the reusable implementation into a
 caller file; it has no automatic trigger. Temporary mock checks use the canary's
 caller/reusable pair instead of enabling mocks through the production caller.
 
-**Resting deployment:** as of 2026-11-27 `main` calls the reusable workflow at
-`37b1fcca602b4c1b87d66285171822b9e9ed06c5` (`v3.1.1`), adopted by PR #62 (merge
-`5f50d63`). The previous deployment was `v3.1.0` at `ef8a13b`, from PR #59.
+**Resting deployment:** as of 2026-12-23 `main` calls the reusable workflow at
+`e0d13612b8ce1ab4c7ada3bea8aa3c409b43fe18` (`v4.0.0`), adopted by PR #71 (merge
+`0d68e8d`). The previous deployment was `v3.1.1` at `37b1fcc`, from PR #62.
 This is recorded evidence, not a current pin recommendation.
 
 ### Branch and PR conventions
@@ -118,9 +114,9 @@ Closing the PR is fine; deleting the comment or the branch is not.
 Public, project id `84667714`. Recorded configuration:
 
 - A runner.
-- `OPENROUTER_API_KEY`, `CURSOR_API_KEY` and `GITLAB_TOKEN` (`api` scope), all
+- `OPENROUTER_API_KEY` and `GITLAB_TOKEN` (`api` scope), both
   **protected and masked**. Retired variables such as
-  `AI_REVIEW_CRITIQUE_ENABLED`, the per-seat `AI_REVIEW_*_ENABLED` flags and
+  `AI_REVIEW_CURSOR_MODEL`, `AI_REVIEW_CRITIQUE_ENABLED`, the per-seat `AI_REVIEW_*_ENABLED` flags and
   `AI_REVIEW_MERGE_GATE_ENABLED` are absent and must stay so: a current image
   fails at config load on any unknown `AI_REVIEW_` variable.
 - Protected, unmasked roster, model, and effort variables with the same values
@@ -140,9 +136,9 @@ Public, project id `84667714`. Recorded configuration:
   and a stale `AI_REVIEW_LOCAL_MOCK=1` silently invalidates a real run.
 - `.gitlab-ci.yml` on `main` is the documented
   [direct include](../getting-started/examples/gitlab-direct.yml) of the template
-  at `0d34d2c0296032cbc43a47855feeb64757d3e8e5` (3.1.1), adopted by MR `!69`
-  (merge `4587f6c`). The previous deployment was template `370da58` (3.1.0),
-  from MR `!65`. The canary's temporary branches
+  at `8678cb2debb99f163b4d43165d6232dbfdbb4708` (4.0.0), adopted by MR `!77`
+  (merge `a80a453`). The previous deployment was template `0d34d2c` (3.1.1),
+  from MR `!69`. The canary's temporary branches
   install a direct include at the candidate template SHA, independently of this
   resting deployment.
 
