@@ -24,8 +24,6 @@ None.
 
 - Renovate's first grouped pull request is due early on Monday 2026-12-28 (UTC).
   Confirm that it groups updates as [intended](#simplification-decisions-2026-12).
-- Before the 5.0.0 canary, remove the Cursor settings from both demo projects; see
-  [consumer projects](../evidence/CONSUMER-PROJECTS.md).
 
 ## Simplification work
 

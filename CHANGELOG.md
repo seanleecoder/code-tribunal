@@ -14,7 +14,9 @@ versioning. Entries before 3.0.0 are in the
   `AI_REVIEW_CURSOR_MODEL` and `cursor` in `AI_REVIEW_REVIEWERS` are now unknown
   settings and fail prepare. The GitHub reusable workflow no longer declares the
   `CURSOR_API_KEY` secret, and neither template runs a Cursor job. Claude, Codex and
-  OpenCode are unchanged.
+  OpenCode remain. A panel needs at least three seats, so none of them can be
+  switched off.
+- The images no longer contain Code Tribunal's test fixtures and smoke tests.
 
 ### Changed
 
@@ -38,8 +40,24 @@ Before upgrading, remove every Cursor setting:
 - Both: remove `cursor` from `AI_REVIEW_REVIEWERS`, and `reviewers.cursor` from any
   custom YAML, even where it is disabled.
 
-Then delete the stored `CURSOR_API_KEY`, which nothing uses. The canary and
-`make demo-preflight` no longer check how it is protected.
+Then take the base image, reviewer image and canonical template together: GitHub
+callers re-pin the reusable workflow to the release commit, and GitLab
+deployments copy `ai-review/ci/review.gitlab-ci.yml` from `v5.0.0` unchanged.
+Review state needs no migration from 4.x.
+
+After the upgrade, delete the stored `CURSOR_API_KEY`, which nothing uses. The canary
+and `make demo-preflight` no longer check how it is protected.
+
+### Known limitations
+
+The [third-party notices](ai-review/images/licenses/THIRD_PARTY_NOTICES.md) are not
+complete: several components embedded in Bun have no individual notice, and the
+smaller Rust and JavaScript libraries inside the CLIs are not listed. Claude Code
+is proprietary and ships unmodified under Anthropic's own terms.
+
+GitLab source snapshots are live-tested only on detached merge request pipelines.
+The other [carried live-coverage gaps](docs/evidence/RUNBOOK.md#carried-coverage-gaps)
+remain, including fork-based platform checks.
 
 ## [4.0.0] - 2026-12-23
 
