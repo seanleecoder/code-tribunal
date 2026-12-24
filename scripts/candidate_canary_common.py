@@ -30,8 +30,9 @@ from ai_review.schema import (
     write_canonical_json,
 )
 from release_common import canonical_json_bytes
+from validate_candidate_identity import SUMMARY_SCHEMA
 
-DEFAULT_TIMEOUT_SECONDS = 7200
+STATE_FILE = "state.json"
 DEMO_REPOSITORY = "seanleecoder/code-tribunal-demo"
 DEMO_PROJECT = "84667714"
 REVIEWER_CREDENTIALS = tuple(
@@ -73,15 +74,14 @@ LIFECYCLE_FIXTURE = (
     '    return records[0]["actor"]\n'
 )
 
-LIFECYCLE_SUMMARY_SCHEMA = "candidate_canary_lifecycle_summary.v1"
 _POST_MUTATIONS = ("created_discussions", "updated_discussions", "resolved_discussions")
 
-CreateParser = Callable[[argparse.ArgumentParser], None]
-LifecycleStep = Callable[[], dict[str, Any]]
+Step = Callable[[], dict[str, Any]]
+Steps = Sequence[tuple[str, Step]]
 
 
-class LifecycleFailure(RuntimeError):
-    """A lifecycle step observed something other than the expected outcome."""
+class StepFailure(RuntimeError):
+    """A campaign step failed. The message is published, so it must be redacted."""
 
 
 def poll[T](
@@ -90,7 +90,7 @@ def poll[T](
     deadline: float,
     interval: float,
     timeout_message: str,
-    error: type[Exception] = LifecycleFailure,
+    error: type[Exception] = StepFailure,
 ) -> T:
     """Call ``step`` until it returns a value, sleeping ``interval`` between calls.
 
@@ -112,15 +112,19 @@ def poll[T](
     raise error(f"{timeout_message}{detail}")
 
 
-def read_state(path: str | Path) -> dict[str, Any]:
-    value = json.loads(Path(path).read_text(encoding="utf-8"))
+def read_state(workdir: Path) -> dict[str, Any] | None:
+    """The state that ``create`` recorded, or None when it recorded nothing."""
+    path = workdir / STATE_FILE
+    if not path.exists():
+        return None
+    value = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise ValueError("candidate canary state must be a JSON object")
     return value
 
 
-def write_state(path: str | Path, state: dict[str, Any]) -> None:
-    Path(path).write_bytes(canonical_json_bytes(state))
+def write_state(workdir: Path, state: dict[str, Any]) -> None:
+    (workdir / STATE_FILE).write_bytes(canonical_json_bytes(state))
 
 
 def _demo_functions(source: str, error_type: type[RuntimeError]) -> dict[str, ast.FunctionDef]:
@@ -213,33 +217,6 @@ def canary_stage_environment(*, mock: bool = False) -> str:
     return f"env {unsets} AI_REVIEW_REVIEWERS={roster} {mock_switches}"
 
 
-def configure_collect(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--destination", required=True)
-
-
-def add_campaign_actions(
-    parser: argparse.ArgumentParser,
-    configure_create: CreateParser,
-    drive: tuple[str, CreateParser],
-) -> None:
-    """Give one campaign's parser its create, drive (collect or run), and cleanup actions."""
-    subparsers = parser.add_subparsers(dest="action", required=True)
-    create = subparsers.add_parser("create")
-    create.add_argument("--branch", required=True)
-    create.add_argument("--runtime-source", required=True)
-    create.add_argument("--base-image", required=True)
-    create.add_argument("--reviewer-image", required=True)
-    create.add_argument("--state", required=True)
-    configure_create(create)
-    drive_name, configure_drive = drive
-    drive_parser = subparsers.add_parser(drive_name)
-    drive_parser.add_argument("--state", required=True)
-    drive_parser.add_argument("--timeout-seconds", type=int, default=DEFAULT_TIMEOUT_SECONDS)
-    configure_drive(drive_parser)
-    cleanup = subparsers.add_parser("cleanup")
-    cleanup.add_argument("--state", required=True)
-
-
 def candidate_identity(args: argparse.Namespace) -> dict[str, str]:
     return {
         "runtime_source": args.runtime_source,
@@ -250,7 +227,7 @@ def candidate_identity(args: argparse.Namespace) -> dict[str, str]:
 
 def expect(condition: bool, message: str) -> None:
     if not condition:
-        raise LifecycleFailure(message)
+        raise StepFailure(message)
 
 
 def post_counts(post: dict[str, Any]) -> dict[str, Any]:
@@ -262,14 +239,13 @@ def post_mutated(post: dict[str, Any]) -> bool:
     return any(post.get(key) for key in _POST_MUTATIONS)
 
 
-def run_lifecycle_steps(
-    steps: Sequence[tuple[str, LifecycleStep]],
+def run_steps(
+    steps: Steps,
     *,
     platform: str,
+    campaign: str,
     state: dict[str, Any],
     summary_out: str | Path,
-    errors: tuple[type[Exception], ...],
-    schema_version: str = LIFECYCLE_SUMMARY_SCHEMA,
 ) -> int:
     """Run steps in order until the first failure and write the redacted summary."""
     results: list[dict[str, Any]] = []
@@ -277,16 +253,17 @@ def run_lifecycle_steps(
     for name, step in steps:
         try:
             results.append({"name": name, "passed": True, "observed": step()})
-        except (LifecycleFailure, *errors) as exc:
+        except StepFailure as exc:
             results.append({"name": name, "passed": False, "error": str(exc)})
             passed = False
             break
     write_canonical_json(
         summary_out,
         {
-            "schema_version": schema_version,
+            "schema_version": SUMMARY_SCHEMA,
             "platform": platform,
-            "candidate": state.get("candidate", "unavailable"),
+            "campaign": campaign,
+            "candidate": state["candidate"],
             "change_url": state.get("change_url", "unavailable"),
             "passed": passed,
             "steps": results,
@@ -307,14 +284,14 @@ def lifecycle_reviewer_results(findings: dict[str, Any]) -> dict[str, dict[str, 
         try:
             validate_outcome(batch, "review")
         except ValueError:
-            raise LifecycleFailure(f"invalid {reviewer} review outcome") from None
+            raise StepFailure(f"invalid {reviewer} review outcome") from None
         if batch["reviewer"] != reviewer or batch["adapter_status"] != "skipped":
-            raise LifecycleFailure(f"paused reviewer {reviewer} was not skipped")
+            raise StepFailure(f"paused reviewer {reviewer} was not skipped")
     findings = {name: batch for name, batch in findings.items() if name not in PAUSED_REVIEWERS}
     missing = sorted(set(reviewers) - set(findings))
     unexpected = sorted(set(findings) - set(reviewers))
     if missing or unexpected:
-        raise LifecycleFailure(
+        raise StepFailure(
             f"expected one findings artifact per reviewer; "
             f"missing={missing}, unexpected={len(unexpected)}"
         )
@@ -324,17 +301,17 @@ def lifecycle_reviewer_results(findings: dict[str, Any]) -> dict[str, dict[str, 
         try:
             validate_outcome(batch, "review")
         except ValueError:
-            raise LifecycleFailure(f"invalid {reviewer} review outcome") from None
+            raise StepFailure(f"invalid {reviewer} review outcome") from None
         if batch["reviewer"] != reviewer:
-            raise LifecycleFailure(f"{reviewer} review outcome has a mismatched reviewer identity")
+            raise StepFailure(f"{reviewer} review outcome has a mismatched reviewer identity")
         quality = batch_quality_fields(batch)
         if not batch_usable(batch):
-            raise LifecycleFailure(f"{reviewer} review did not succeed")
+            raise StepFailure(f"{reviewer} review did not succeed")
         if not (
             quality["raw_finding_count"] == quality["accepted_finding_count"] == 1
             and quality["dropped_finding_count"] == 0
         ):
-            raise LifecycleFailure(f"{reviewer} did not retain exactly one mock finding")
+            raise StepFailure(f"{reviewer} did not retain exactly one mock finding")
         results[reviewer] = {
             "adapter_status": batch["adapter_status"],
             "raw_finding_count": quality["raw_finding_count"],
@@ -354,30 +331,30 @@ def saved_disposition(
     """Return the persisted disposition record for one finding thread.
 
     ``notes`` must already be limited to the review bot's own notes. Raises
-    ``LifecycleFailure`` unless exactly one state note decodes, validates, belongs to
+    ``StepFailure`` unless exactly one state note decodes, validates, belongs to
     this change, and records the requested human disposition for ``root_note_id``.
     """
     candidates, _ = state_note_candidates(notes)
     if len(candidates) != 1:
-        raise LifecycleFailure("expected one bot-owned state note")
+        raise StepFailure("expected one bot-owned state note")
     note = candidates[0]
     try:
         state = decode_state_note_body(note["body"])
     except ValueError:
-        raise LifecycleFailure("saved state note failed checksum or schema validation") from None
+        raise StepFailure("saved state note failed checksum or schema validation") from None
     if str(state["project_id"]) != project_id or str(state["merge_request_iid"]) != change_id:
-        raise LifecycleFailure("saved state belongs to a different change request")
+        raise StepFailure("saved state belongs to a different change request")
     records = [r for r in state["records"] if r["root_note_id"] == root_note_id]
     if len(records) != 1:
-        raise LifecycleFailure("expected one saved record for the finding thread")
+        raise StepFailure("expected one saved record for the finding thread")
     record = records[0]
     if not record["discussion_id"]:
-        raise LifecycleFailure("saved record has no discussion identity")
+        raise StepFailure("saved record has no discussion identity")
     if (
         record["status"] != COMMAND_STATUS[disposition]
         or record["human_disposition"] != disposition
     ):
-        raise LifecycleFailure(
+        raise StepFailure(
             f"saved record does not retain the {disposition} status and human disposition"
         )
     keys = ("issue_id", "discussion_id", "root_note_id", "status", "human_disposition")
@@ -404,7 +381,7 @@ class Lifecycle:
 
     def _sleep(self, seconds: int) -> None:
         if time.monotonic() >= self.deadline:
-            raise LifecycleFailure("timed out")
+            raise StepFailure("timed out")
         time.sleep(seconds)
 
     # -- platform hooks ----------------------------------------------------
@@ -444,7 +421,7 @@ class Lifecycle:
         for thread in self.threads() if threads is None else threads:
             if thread["id"] == self.root["id"]:
                 return thread
-        raise LifecycleFailure("the finding thread is missing")
+        raise StepFailure("the finding thread is missing")
 
     def review(self, run: int) -> tuple[int, dict[str, Any]]:
         run, post = self.complete(run)
@@ -535,7 +512,7 @@ class Lifecycle:
         )
         return observed
 
-    def steps(self) -> tuple[tuple[str, LifecycleStep], ...]:
+    def steps(self) -> Steps:
         return (
             ("create", self.step_create),
             ("changed_body", self.step_changed_body),

@@ -17,6 +17,9 @@ import yaml
 from tests.support.repository_script import load_repository_script
 
 ROOT = Path(__file__).resolve().parents[3]
+common = load_repository_script(
+    "candidate_canary_common", ROOT / "scripts/candidate_canary_common.py"
+)
 hostile = load_repository_script("canary_gitlab", ROOT / "scripts/canary_gitlab.py")
 pipeline_trust = load_repository_script("pipeline_trust", ROOT / "scripts/pipeline_trust.py")
 TEMPLATE_SHA = "a" * 40
@@ -81,11 +84,9 @@ class FakeGitLab:
             return self.prepare_trace.encode()
         if path.endswith("/jobs/21/artifacts"):
             if self.archive_error is not None:
-                raise hostile.GitLabCanaryError(
-                    f"GitLab API failed with HTTP {self.archive_error}", status=self.archive_error
-                )
+                raise hostile.GitLabCanaryError(f"GitLab API failed with HTTP {self.archive_error}")
             if self.archive is None and not kwargs.get("allow_missing"):
-                raise hostile.GitLabCanaryError("GitLab API failed with HTTP 404", status=404)
+                raise hostile.GitLabCanaryError("GitLab API failed with HTTP 404")
             assert kwargs.get("raw") is True
             return self.archive
         raise AssertionError(f"unexpected {method} {path}")
@@ -108,9 +109,8 @@ def _archive(*entries: tuple[str | zipfile.ZipInfo, bytes]) -> bytes:
 
 def _create_args(directory: Path, branch: str) -> argparse.Namespace:
     return argparse.Namespace(
-        template=str(ROOT / "ai-review/ci/review.gitlab-ci.yml"),
         branch=branch,
-        state=str(directory / "state.json"),
+        workdir=directory,
         runtime_source="a" * 40,
         base_image="ghcr.io/x/ai-review-base:2.0-" + "a" * 40 + "@sha256:" + "b" * 64,
         reviewer_image="ghcr.io/x/ai-review-reviewer:2.0-" + "a" * 40 + "@sha256:" + "c" * 64,
@@ -157,10 +157,7 @@ class HostileConfigTests(unittest.TestCase):
             {"protected": None},
             {"protected": 0},
             {"protected": "false"},
-            *(
-                hostile.GitLabCanaryError(f"HTTP {status}", status=status)
-                for status in (404, 403, 500)
-            ),
+            *(hostile.GitLabCanaryError(f"HTTP {status}") for status in (404, 403, 500)),
         )
         for response in responses:
             with self.subTest(response=response), tempfile.TemporaryDirectory() as tmp:
@@ -173,7 +170,7 @@ class HostileConfigTests(unittest.TestCase):
                     ),
                     self.assertRaises(hostile.GitLabCanaryError),
                 ):
-                    hostile.create_probe(_create_args(Path(tmp), "probe"))
+                    hostile.create_hostile(_create_args(Path(tmp), "probe"))
                 request.assert_called_once_with(
                     "GET", f"projects/{hostile.DEMO_PROJECT}/repository/branches/probe"
                 )
@@ -190,9 +187,11 @@ class HostileConfigTests(unittest.TestCase):
                     hostile, "push_template_branch", return_value={"template_sha": "c" * 40}
                 ),
             ):
-                state = hostile.create_probe(args)
+                state = hostile.create_hostile(args)
             self.assertEqual(state["mr_iid"], "5")
-            self.assertEqual(json.loads(Path(args.state).read_text(encoding="utf-8")), state)
+            self.assertEqual(
+                json.loads((Path(tmp) / "state.json").read_text(encoding="utf-8")), state
+            )
         self.assertEqual(
             request.call_args_list[0],
             mock.call(
@@ -220,17 +219,18 @@ class HostileProbeTests(unittest.TestCase):
 
     def _run_probe(self, fake: FakeGitLab) -> dict[str, Any]:
         with tempfile.TemporaryDirectory() as tmp:
-            state = Path(tmp) / "state.json"
-            state.write_text(json.dumps({"mr_iid": "5"}), encoding="utf-8")
             summary = Path(tmp) / "summary.json"
-            args = argparse.Namespace(
-                state=str(state), timeout_seconds=60, summary_out=str(summary)
-            )
             with mock.patch.object(hostile, "_request", side_effect=fake):
-                self.assertEqual(hostile.run_probe(args), 1)
+                status = common.run_steps(
+                    hostile.hostile({"mr_iid": "5"}, Path(tmp), time.monotonic() + 60),
+                    platform="gitlab",
+                    campaign="hostile",
+                    state={"candidate": {}},
+                    summary_out=summary,
+                )
+            self.assertEqual(status, 1)
             written = json.loads(summary.read_text(encoding="utf-8"))
         self.assertFalse(written["passed"])
-        self.assertEqual(written["schema_version"], "candidate_canary_hostile_summary.v1")
         self.assertTrue(all(step["passed"] for step in written["steps"][:-1]))
         self.assertFalse(written["steps"][-1]["passed"])
         self.assertNotIn(fake.prepare_output, json.dumps(written))

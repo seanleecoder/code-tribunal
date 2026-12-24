@@ -40,7 +40,14 @@ from release_common import (
     git_is_ancestor,
     validate_release_version,
 )
-from validate_candidate_identity import CANDIDATE_SCHEMA, SIGNER_IDENTITY, SOURCE_REF
+from validate_candidate_identity import (
+    CAMPAIGNS,
+    CANDIDATE_SCHEMA,
+    SIGNER_IDENTITY,
+    SOURCE_REF,
+    SUMMARY_SCHEMA,
+    job_matrix,
+)
 
 # The first release with the reusable workflow. Earlier tags used the copied
 # template (2.1.0) or the retired release-inputs process; none is republished.
@@ -56,19 +63,9 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 # A closing fence carries no info string.
 CLOSING_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 IDENTITY_ARTIFACT = "candidate-canary-identity"
+# As candidate-canary.yml names each campaign job's upload.
+SUMMARY_ARTIFACT = "candidate-canary-{platform}-{campaign}-summary"
 REQUIRED_CAMPAIGNS = ("panel", "lifecycle")
-# Campaign -> {platform: summary artifact}, as candidate-canary.yml uploads them.
-CAMPAIGN_SUMMARIES = {
-    "panel": {
-        "github": "candidate-canary-github-summary",
-        "gitlab": "candidate-canary-gitlab-summary",
-    },
-    "lifecycle": {
-        "github": "candidate-canary-github-lifecycle-summary",
-        "gitlab": "candidate-canary-gitlab-lifecycle-summary",
-    },
-    "hostile": {"gitlab": "candidate-canary-gitlab-hostile-summary"},
-}
 
 
 @dataclass(frozen=True)
@@ -226,37 +223,39 @@ def _download_json(run_id: str, artifact: str, workdir: Path) -> dict[str, Any]:
 
 
 def _verdict(campaign: str, platform: str, summary: dict[str, Any]) -> str:
-    if campaign == "panel":
-        if summary.get("consensus", {}).get("status") == "incomplete":
-            raise ReleaseValidationError(f"panel/{platform} summary is incomplete")
-        if summary.get("cleanup") != "success":
-            raise ReleaseValidationError(f"panel/{platform} cleanup was {summary.get('cleanup')}")
-        for reviewer in WITNESSED_REVIEWERS:
-            review: Any = summary
-            for key in ("seats", reviewer, "review"):
-                review = review.get(key) if isinstance(review, dict) else None
-            if not isinstance(review, dict) or review.get("repository_read") is not True:
-                raise ReleaseValidationError(
-                    f"panel/{platform} did not record {reviewer} repository_read: true"
-                )
-        return (
-            f"panel / {platform}: {summary['consensus']['panel_status']} panel, "
-            f"{summary['posting']['posted_thread_count']} threads posted, "
-            f"repository reads verified for {', '.join(WITNESSED_REVIEWERS)}, cleanup succeeded"
-        )
+    label = f"{campaign}/{platform}"
+    if summary.get("schema_version") != SUMMARY_SCHEMA or (
+        summary.get("campaign"),
+        summary.get("platform"),
+    ) != (campaign, platform):
+        raise ReleaseValidationError(f"{label} summary is not a {SUMMARY_SCHEMA} of that campaign")
     steps = summary.get("steps")
-    if summary.get("passed") is not True or not isinstance(steps, list):
-        raise ReleaseValidationError(f"{campaign}/{platform} did not pass")
-    passed = sum(1 for step in steps if step.get("passed") is True)
-    return f"{campaign} / {platform}: {passed}/{len(steps)} steps passed"
+    if summary.get("passed") is not True or not isinstance(steps, list) or not steps:
+        raise ReleaseValidationError(f"{label} did not pass")
+    if campaign != "panel":
+        passed = sum(1 for step in steps if step.get("passed") is True)
+        return f"{campaign} / {platform}: {passed}/{len(steps)} steps passed"
+    observed = next((step.get("observed") for step in steps if step.get("name") == "panel"), None)
+    for reviewer in WITNESSED_REVIEWERS:
+        review: Any = observed
+        for key in ("seats", reviewer, "review"):
+            review = review.get(key) if isinstance(review, dict) else None
+        if not isinstance(review, dict) or review.get("repository_read") is not True:
+            raise ReleaseValidationError(f"{label} did not record {reviewer} repository_read: true")
+    return (
+        f"panel / {platform}: {observed['panel_status']} panel, "
+        f"{observed['posted_thread_count']} threads posted, "
+        f"repository reads verified for {', '.join(WITNESSED_REVIEWERS)}"
+    )
 
 
 def verify_canary(run_id: str, pins: Pins, workdir: Path) -> CanaryRun:
     """Require a green, first-attempt canary run that tested exactly P's pins.
 
-    A successful run has no failed job, and each campaign job runs exactly when the
-    identity artifact lists its campaign, so its uploaded summary must exist. The
-    identity itself is written only after verify-candidate checked both images.
+    A successful run has no failed job, so every demo cleanup succeeded too. Each
+    campaign job runs exactly when the identity artifact lists its campaign, so its
+    uploaded summary must exist. The identity itself is written only after
+    verify-candidate checked both images.
     """
     meta = _json_object(
         _gh(
@@ -305,14 +304,12 @@ def verify_canary(run_id: str, pins: Pins, workdir: Path) -> CanaryRun:
         )
 
     verdicts = []
-    for campaign, artifacts in CAMPAIGN_SUMMARIES.items():
-        if campaign not in campaigns:
-            continue
-        for platform, artifact in artifacts.items():
-            summary = _download_json(run_id, artifact, workdir)
-            if summary.get("candidate") != pins.candidate():
-                raise ReleaseValidationError(f"{artifact} names a different candidate")
-            verdicts.append(_verdict(campaign, platform, summary))
+    for job in job_matrix([campaign for campaign in CAMPAIGNS if campaign in campaigns]):
+        artifact = SUMMARY_ARTIFACT.format(**job)
+        summary = _download_json(run_id, artifact, workdir)
+        if summary.get("candidate") != pins.candidate():
+            raise ReleaseValidationError(f"{artifact} names a different candidate")
+        verdicts.append(_verdict(summary=summary, **job))
     return CanaryRun(url=str(meta["url"]), verdicts=tuple(verdicts))
 
 

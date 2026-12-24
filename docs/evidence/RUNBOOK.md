@@ -17,16 +17,15 @@ and after any campaign.
 
 ## Diagnosing a failed campaign
 
-Start from the failed job's log and the campaign's summary artifact
-(`candidate-canary-<platform>-summary`, `candidate-canary-<platform>-lifecycle-summary`
-or `candidate-canary-gitlab-hostile-summary`). The summaries record each passed
-step's observations and the failing step's error.
+Start from the failed job's log and its summary artifact,
+`candidate-canary-<platform>-<campaign>-summary`. Every campaign uses the same
+format: the summary records each passed step's observations and the failing step's
+error. A job that fails before its steps start uploads no summary.
 
-- **`panel`:** open the demo run that holds the failing job's log and artifacts. The
-  summary's `external_run_url` names it only when the demo run succeeded and
-  validation failed; when the demo run itself failed it reads `unavailable`, so open
-  the summary's `change_url` and take the run from that pull request or merge
-  request. GitLab review jobs run in that merge-request pipeline. Never
+- **`panel`:** open the demo run that holds the failing job's log and artifacts. When
+  the `panel` step failed, the `review_run` step names that run. When `review_run`
+  itself failed, its error names the run, and `change_url` leads to the pull request
+  or merge request that started it. Never
   re-dispatch `panel` to diagnose; it spends a real two-platform panel that a
   release cannot cite.
 - **`lifecycle` or `hostile`:** read the failing step's error in the summary.

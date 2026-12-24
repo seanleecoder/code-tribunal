@@ -158,7 +158,6 @@ def test_generated_panel_observes_read_through_shipped_runner(tmp_path, platform
         base_image="ghcr.io/example/ai-review-base:3.1-test@sha256:" + "a" * 64,
         reviewer_image="ghcr.io/example/ai-review-reviewer:3.1-test@sha256:" + "b" * 64,
         runtime_source="c" * 40,
-        template=str(ROOT / "ai-review/ci/review.gitlab-ci.yml"),
     )
     repo = tmp_path / "demo"
     helper = repo / probe.FIXTURE_PATH
@@ -166,7 +165,7 @@ def test_generated_panel_observes_read_through_shipped_runner(tmp_path, platform
     helper.write_text(DEMO_ACCESS_SOURCE, encoding="utf-8")
     if platform == "github":
         with patch.object(driver, "push_candidate_branch") as push:
-            driver.create_campaign(args)
+            driver.create_panel(args)
         workflow = yaml.safe_load(push.call_args.kwargs["workflow"])
         command = next(
             step["run"]
@@ -180,7 +179,7 @@ def test_generated_panel_observes_read_through_shipped_runner(tmp_path, platform
             patch.object(driver, "_file_exists", return_value=False),
             patch.object(driver, "push_candidate_change") as push,
         ):
-            driver.create_campaign(args)
+            driver.create_panel(args)
         template = yaml.safe_load(push.call_args.kwargs["template"])
         [command] = template[".review_template"]["script"]
         assert template[".review_template"]["image"] == args.reviewer_image

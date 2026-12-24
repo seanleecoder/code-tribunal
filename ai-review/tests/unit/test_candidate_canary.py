@@ -9,11 +9,11 @@ import re
 import ssl
 import subprocess
 import tempfile
+import time
 import unittest
 import urllib.error
 import zipfile
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -26,7 +26,7 @@ from tests.support.repository_script import load_repository_script
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github" / "workflows" / "candidate-canary.yml"
-VALIDATOR = ROOT / "scripts" / "validate_candidate_canary.py"
+PANEL = ROOT / "scripts" / "canary_panel.py"
 IDENTITY_VALIDATOR = ROOT / "scripts" / "validate_candidate_identity.py"
 GITHUB_ORCHESTRATOR = ROOT / "scripts" / "canary_github.py"
 GITLAB_ORCHESTRATOR = ROOT / "scripts" / "canary_gitlab.py"
@@ -40,11 +40,12 @@ class CandidateCanaryWorkflowTests(unittest.TestCase):
             "candidate_canary_common", ROOT / "scripts" / "candidate_canary_common.py"
         )
         with tempfile.TemporaryDirectory() as tmp:
-            state_path = Path(tmp) / "state.json"
+            workdir = Path(tmp)
+            self.assertIsNone(common.read_state(workdir))
             state = {"z": 2, "a": 1}
-            common.write_state(state_path, state)
-            self.assertEqual(state_path.read_bytes(), b'{\n  "a": 1,\n  "z": 2\n}\n')
-            self.assertEqual(common.read_state(state_path), state)
+            common.write_state(workdir, state)
+            self.assertEqual((workdir / "state.json").read_bytes(), b'{\n  "a": 1,\n  "z": 2\n}\n')
+            self.assertEqual(common.read_state(workdir), state)
 
     def test_manual_inputs_and_protected_orchestration_are_fixed(self) -> None:
         workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
@@ -54,9 +55,7 @@ class CandidateCanaryWorkflowTests(unittest.TestCase):
         self.assertTrue(all(inputs[name]["required"] == "true" for name in required))
         self.assertEqual(inputs["campaigns"]["required"], "false")
         self.assertEqual(inputs["campaigns"]["default"], "panel,lifecycle,hostile")
-        self.assertEqual(
-            set(workflow["jobs"]), {"verify-candidate", "campaign", "lifecycle", "hostile"}
-        )
+        self.assertEqual(set(workflow["jobs"]), {"verify-candidate", "campaign"})
         self.assertEqual(
             workflow["jobs"]["verify-candidate"]["if"],
             "github.ref == 'refs/heads/main'",
@@ -67,64 +66,54 @@ class CandidateCanaryWorkflowTests(unittest.TestCase):
             self.assertEqual(checkout["with"]["ref"], "main")
             self.assertEqual(checkout["with"]["persist-credentials"], "false")
 
-    def test_campaign_matrix_and_summary_fallback_are_fixed(self) -> None:
+    def test_one_job_runs_every_selected_campaign_and_always_cleans_up(self) -> None:
         workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         campaign = workflow["jobs"]["campaign"]
-        self.assertEqual(campaign["strategy"]["fail-fast"], "false")
         self.assertEqual(
-            campaign["strategy"]["matrix"]["include"],
-            [
-                {
-                    "platform": "github",
-                    "token_secret": "CANDIDATE_CANARY_GITHUB_TOKEN",
-                    "token_env": "GH_TOKEN",
-                },
-                {
-                    "platform": "gitlab",
-                    "token_secret": "CANDIDATE_CANARY_GITLAB_TOKEN",
-                    "token_env": "GITLAB_CANARY_TOKEN",
-                },
-            ],
+            campaign["strategy"],
+            {
+                "fail-fast": "false",
+                "matrix": {"include": "${{ fromJSON(needs.verify-candidate.outputs.matrix) }}"},
+            },
         )
-        self.assertEqual(campaign["env"]["PYTHONPATH"], "ai-review/src")
-        steps = campaign["steps"]
-        install = next(step for step in steps if step["name"] == "Install validation dependency")
-        self.assertIn("jsonschema", install["run"])
-        self.assertNotIn("requirements-dev", install["run"])
-        summary = next(step for step in steps if step.get("id") == "summary")
-        self.assertEqual(summary["if"], "success()")
-        incomplete = next(
-            step for step in steps if step["name"] == "Write redacted incomplete summary"
-        )
-        self.assertEqual(incomplete["if"], "always() && steps.summary.outcome != 'success'")
-        upload = next(step for step in steps if step["name"] == "Upload redacted summary")
-        self.assertEqual(upload["if"], "always()")
-        self.assertEqual(upload["with"]["if-no-files-found"], "error")
-
-    def test_lifecycle_routes_each_platform_token_like_the_panel(self) -> None:
-        workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-        lifecycle = workflow["jobs"]["lifecycle"]
-        self.assertEqual(lifecycle["strategy"]["fail-fast"], "false")
         self.assertEqual(
-            lifecycle["strategy"]["matrix"]["include"],
-            workflow["jobs"]["campaign"]["strategy"]["matrix"]["include"],
+            workflow["jobs"]["verify-candidate"]["outputs"]["matrix"],
+            "${{ steps.identity.outputs.matrix }}",
         )
-        for step in lifecycle["steps"]:
-            env = step.get("env") or {}
-            if "CANARY_TOKEN" in env:
-                with self.subTest(step=step["name"]):
-                    self.assertEqual(env["CANARY_TOKEN"], "${{ secrets[matrix.token_secret] }}")
-                    self.assertIn("unset CANARY_TOKEN", step["run"])
+        steps = {step["name"]: step for step in campaign["steps"]}
+        install = steps["Install validation dependency"]["run"]
+        self.assertIn("jsonschema pyyaml", install)
+        self.assertNotIn("requirements-dev", install)
+        actions = [
+            re.findall(r'python scripts/canary\.py "\$PLATFORM" "\$CAMPAIGN" (\S+)', step["run"])
+            for step in campaign["steps"]
+            if "canary.py" in step.get("run", "")
+        ]
+        self.assertEqual(actions, [["create"], ["run"], ["cleanup"]])
+        for name in ("Clean up demo", "Upload redacted summary"):
+            self.assertEqual(steps[name]["if"], "always()")
+        self.assertNotIn("if", steps["Run the campaign steps"])
+        self.assertEqual(steps["Upload redacted summary"]["with"]["if-no-files-found"], "error")
 
-    def test_hostile_probe_receives_only_the_gitlab_token(self) -> None:
+    def test_only_canary_steps_get_a_token_and_only_for_their_own_platform(self) -> None:
         workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-        for step in workflow["jobs"]["hostile"]["steps"]:
-            env = step.get("env") or {}
+        # The fallback is empty: one platform's token must never reach the other.
+        tokens = {
+            f"{variable}": f"${{{{ matrix.platform == '{platform}' && secrets.{secret} || '' }}}}"
+            for variable, platform, secret in (
+                ("GH_TOKEN", "github", "CANDIDATE_CANARY_GITHUB_TOKEN"),
+                ("GITLAB_CANARY_TOKEN", "gitlab", "CANDIDATE_CANARY_GITLAB_TOKEN"),
+            )
+        }
+        campaign = workflow["jobs"]["campaign"]
+        self.assertNotIn("secrets.", json.dumps(campaign["env"]))
+        for step in campaign["steps"]:
             with self.subTest(step=step["name"]):
-                self.assertNotIn("GH_TOKEN", env)
-                for value in env.values():
-                    if "secrets." in value:
-                        self.assertEqual(value, "${{ secrets.CANDIDATE_CANARY_GITLAB_TOKEN }}")
+                env = step.get("env") or {}
+                if "canary.py" in step.get("run", ""):
+                    self.assertEqual({name: env.get(name) for name in tokens}, tokens)
+                else:
+                    self.assertNotIn("secrets.", json.dumps(step))
 
     def test_campaign_requires_full_image_verification_after_pulls(self) -> None:
         workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
@@ -166,22 +155,9 @@ class CandidateCanaryWorkflowTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", verify)
         self.assertNotIn("if", verify)
         self.assertNotIn("continue-on-error", verification)
-        # Each campaign is gated only on the selection. An `if` with no status
-        # function keeps GitHub's implicit success(), so a failed identity check
-        # still stops every campaign; always()/failure()/cancelled() would not.
-        for name, token in (
-            ("campaign", "panel"),
-            ("lifecycle", "lifecycle"),
-            ("hostile", "hostile"),
-        ):
-            with self.subTest(job=name):
-                job = workflow["jobs"][name]
-                self.assertEqual(job["needs"], "verify-candidate")
-                self.assertEqual(
-                    job["if"], f"contains(format(',{{0}},', inputs.campaigns), ',{token},')"
-                )
-                for status in ("always()", "failure()", "cancelled()", "success()"):
-                    self.assertNotIn(status, job["if"])
+        # With no `if`, a failed identity check skips every campaign.
+        self.assertEqual(workflow["jobs"]["campaign"]["needs"], "verify-candidate")
+        self.assertNotIn("if", workflow["jobs"]["campaign"])
 
     def test_demo_coordinates_and_gitlab_artifact_authority_are_fixed(self) -> None:
         github = load_repository_script("canary_github", GITHUB_ORCHESTRATOR)
@@ -203,64 +179,71 @@ class CandidateCanaryWorkflowTests(unittest.TestCase):
 class CanaryCliTests(unittest.TestCase):
     def setUp(self) -> None:
         self.cli = load_repository_script("canary", CANARY_CLI)
+        self.workdir = Path(self.enterContext(tempfile.TemporaryDirectory())) / "work"
+        self.campaign = mock.Mock()
+        self.enterContext(
+            mock.patch.dict(self.cli.CAMPAIGNS, {("gitlab", "hostile"): self.campaign})
+        )
 
-    def test_every_campaign_job_calls_create_drive_and_cleanup(self) -> None:
-        workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-        for job_name, campaign in (
-            ("campaign", "panel"),
-            ("lifecycle", "lifecycle"),
-            ("hostile", "hostile"),
-        ):
-            job = workflow["jobs"][job_name]
-            matrix = (job.get("strategy") or {}).get("matrix", {}).get("include", [])
-            platforms = [entry["platform"] for entry in matrix] or ["gitlab"]
-            seen: set[tuple[str, str]] = set()
-            for step in job["steps"]:
-                for platform, name, action in re.findall(
-                    r"python scripts/canary\.py (\S+) (\S+) (\S+)", step.get("run", "")
-                ):
-                    self.assertEqual(name, campaign, step["name"])
-                    resolved = platforms if platform == '"$PLATFORM"' else [platform]
-                    seen.update((p, action) for p in resolved)
-            with self.subTest(job=job_name):
+    def _cli(self, action: str, *options: str) -> int:
+        return self.cli.cli(["gitlab", "hostile", action, "--workdir", str(self.workdir), *options])
+
+    def test_the_cli_implements_exactly_the_campaigns_the_workflow_can_select(self) -> None:
+        identity = load_repository_script("validate_candidate_identity", IDENTITY_VALIDATOR)
+        jobs = identity.job_matrix(list(identity.CAMPAIGNS))
+        self.assertEqual({(j["platform"], j["campaign"]) for j in jobs}, set(self.cli.CAMPAIGNS))
+
+    def test_each_action_reaches_its_campaign_and_run_reports_the_step_result(self) -> None:
+        options = ("branch", "runtime-source", "base-image", "reviewer-image")
+        self.assertEqual(self._cli("create", *(f"--{name}={name}" for name in options)), 0)
+        (args,) = self.campaign.create.call_args.args
+        self.assertEqual((args.branch, args.workdir), ("branch", self.workdir))
+        self.assertTrue(self.workdir.is_dir())
+
+        state = {"branch": "b", "candidate": {"runtime_source": "r"}, "change_url": "u"}
+        (self.workdir / "state.json").write_text(json.dumps(state), encoding="utf-8")
+        summary = self.workdir / "summary.json"
+        for error in (None, self.cli.canary_gitlab.GitLabCanaryError("HTTP 500")):
+            with self.subTest(error=error):
+                step = mock.Mock(return_value={"seen": 1}, side_effect=error)
+                never = mock.Mock(return_value={})
+                self.campaign.steps.return_value = [("first", step), ("second", never)]
+                self.assertEqual(self._cli("run", f"--summary-out={summary}"), 1 if error else 0)
+                self.assertEqual(never.called, error is None)
+                written = json.loads(summary.read_text(encoding="utf-8"))
+                first = (
+                    {"name": "first", "passed": False, "error": "HTTP 500"}
+                    if error
+                    else {"name": "first", "passed": True, "observed": {"seen": 1}}
+                )
+                self.assertEqual(written["steps"][0], first)
+                del written["steps"]
                 self.assertEqual(
-                    seen,
+                    written,
                     {
-                        (p, action)
-                        for p in platforms
-                        for action in (
-                            "create",
-                            self.cli.CAMPAIGNS[p][campaign].drive_name,
-                            "cleanup",
-                        )
+                        "schema_version": "candidate_canary_summary.v2",
+                        "platform": "gitlab",
+                        "campaign": "hostile",
+                        "candidate": {"runtime_source": "r"},
+                        "change_url": "u",
+                        "passed": error is None,
                     },
                 )
 
-    def test_every_campaign_job_installs_pyyaml(self) -> None:
-        # canary.py imports both platform modules, and canary_gitlab needs PyYAML.
-        workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-        for job_name in ("campaign", "lifecycle", "hostile"):
-            steps = workflow["jobs"][job_name]["steps"]
-            install = next(s for s in steps if s["name"] == "Install validation dependency")
-            self.assertIn("pyyaml", install["run"], job_name)
+        self.assertEqual(self._cli("cleanup"), 0)
+        self.campaign.cleanup.assert_called_once_with(state)
 
-    def test_run_returns_the_step_status_and_collect_succeeds(self) -> None:
-        gitlab = self.cli.CAMPAIGNS["gitlab"]
-        hostile = replace(gitlab["hostile"], drive=mock.Mock(return_value=1))
-        panel = replace(gitlab["panel"], drive=mock.Mock(return_value={"state": "kept"}))
-        with mock.patch.dict(gitlab, {"hostile": hostile, "panel": panel}):
-            run = ["gitlab", "hostile", "run", "--state", "s", "--summary-out", "o"]
-            self.assertEqual(self.cli.cli(run), 1)
-            collect = ["gitlab", "panel", "collect", "--state", "s", "--destination", "d"]
-            self.assertEqual(self.cli.cli(collect), 0)
-        hostile.drive.assert_called_once()
-        panel.drive.assert_called_once()
+    def test_cleanup_without_state_does_nothing(self) -> None:
+        self.assertEqual(self._cli("cleanup"), 0)
+        self.campaign.cleanup.assert_not_called()
 
-    def test_unregistered_campaigns_and_actions_are_rejected(self) -> None:
+    def test_unknown_campaigns_and_missing_options_are_rejected(self) -> None:
         for argv in (
-            ["github", "hostile", "cleanup", "--state", "s"],
-            ["gitlab", "panel", "run", "--state", "s", "--summary-out", "o"],
-            ["github", "lifecycle", "collect", "--state", "s", "--destination", "d"],
+            ["github", "hostile", "cleanup", "--workdir", "w"],
+            ["gitlab", "panel", "collect", "--workdir", "w"],
+            ["gitlab", "panel", "create", "--workdir", "w", "--branch", "b"],
+            ["gitlab", "panel", "run", "--workdir", "w"],
+            ["gitlab", "panel", "run", "--workdir", "missing", "--summary-out", "o"],
         ):
             with (
                 self.subTest(argv=argv),
@@ -270,170 +253,119 @@ class CanaryCliTests(unittest.TestCase):
                 self.cli.cli(argv)
 
 
-class CandidateCanaryValidationTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.validator = load_repository_script("validate_candidate_canary", VALIDATOR)
-        self.manifest = {"run_id": "run-1", "effective_config_sha256": "a" * 64}
-        self.reviewer_image = "reviewer@sha256:" + "c" * 64
-        self.witnesses = {
-            reviewer: {
-                **self.manifest,
-                "platform": "github",
-                "reviewer": reviewer,
-                "reviewer_image": self.reviewer_image,
-                "fixture": "demo-access-policy",
-                "observed": True,
-            }
-            for reviewer in WITNESSED_REVIEWERS
-        }
+class PanelValidationTests(unittest.TestCase):
+    IMAGE = "reviewer@sha256:" + "c" * 64
 
-    def _artifact(self, path: Path, _schema: str):
-        name = path.name
-        if path.parent.name == "findings":
-            findings = (
-                [{"title": "model finding visible in the diff"}] if path.stem == "codex" else []
-            )
-            return {
-                "reviewer": path.stem,
-                "model": f"model-for-{path.stem}",
+    def setUp(self) -> None:
+        self.panel = load_repository_script("canary_panel", PANEL)
+        identity = {"run_id": "run-1", "effective_config_sha256": "a" * 64}
+        self.artifacts: dict[str, dict[str, object]] = {
+            "manifest.json": dict(identity),
+            "consensus.json": {
+                "panel_status": "full",
+                "successful_reviewers": list(ACTIVE_REVIEWERS),
+                "resolution_eligible_reviewers": list(ACTIVE_REVIEWERS),
+            },
+            "post_result.json": {
+                "status": "success",
+                "posted_discussions": [{"issue_id": "redacted-by-summary"}],
+            },
+        }
+        for reviewer in ACTIVE_REVIEWERS:
+            findings = [{"title": "model finding"}] if reviewer == "codex" else []
+            self.artifacts[f"findings/{reviewer}"] = {
+                **identity,
+                "reviewer": reviewer,
+                "model": f"model-for-{reviewer}",
                 "adapter_status": "success",
                 "findings": findings,
                 "raw_finding_count": len(findings),
                 "dropped_finding_count": 0,
-                "effective_config_sha256": "a" * 64,
-                "run_id": "run-1",
             }
-        if path.parent.name == "critiques":
-            return {
-                "critic": path.stem,
+            self.artifacts[f"critiques/{reviewer}"] = {
+                **identity,
+                "critic": reviewer,
                 "adapter_status": "success",
-                "run_id": "run-1",
-                "effective_config_sha256": "a" * 64,
             }
-        if name == "consensus.json":
-            return {
-                "panel_status": "full",
-                "successful_reviewers": list(ACTIVE_REVIEWERS),
-                "resolution_eligible_reviewers": list(ACTIVE_REVIEWERS),
+        for reviewer in WITNESSED_REVIEWERS:
+            self.artifacts[witness_path(reviewer).name] = {
+                **identity,
+                "platform": "github",
+                "reviewer": reviewer,
+                "reviewer_image": self.IMAGE,
+                "fixture": "demo-access-policy",
+                "observed": True,
             }
-        if name == "post_result.json":
-            return {
-                "status": "success",
-                "posted_discussions": [{"issue_id": "redacted-by-summary"}],
-            }
-        return {}
 
-    def _validate(self, *, missing: str | None = None):
+    def _validate(self) -> dict[str, object]:
+        def load(path: Path, _schema: str | None = None) -> dict[str, object]:
+            key = f"{path.parent.name}/{path.stem}"
+            return self.artifacts[key if key in self.artifacts else path.name]
+
+        with mock.patch.object(self.panel, "_load", side_effect=load):
+            return self.panel.validate_panel("github", Path("collected"), self.IMAGE)
+
+    def test_success_summarizes_every_stage_without_model_bodies(self) -> None:
+        observed = self._validate()
+        self.assertEqual(set(observed["seats"]), set(ACTIVE_REVIEWERS))
+        self.assertEqual(observed["panel_status"], "full")
+        self.assertEqual(observed["posted_thread_count"], 1)
+        for reviewer in WITNESSED_REVIEWERS:
+            review = observed["seats"][reviewer]["review"]
+            self.assertIs(review["repository_read"], True)
+            self.assertEqual(review["model"], f"model-for-{reviewer}")
+        self.assertNotIn("redacted-by-summary", repr(observed))
+        self.assertNotIn("model finding", repr(observed))
+
+    def test_every_broken_stage_fails(self) -> None:
         witnesses = [
-            FileNotFoundError() if reviewer == missing else self.witnesses[reviewer]
+            (witness_path(reviewer).name, field, value, "repository read was not verified")
             for reviewer in WITNESSED_REVIEWERS
-        ]
-        with (
-            mock.patch.object(
-                self.validator, "load_json_file", side_effect=[self.manifest, *witnesses]
-            ),
-            mock.patch.object(self.validator, "_load", side_effect=self._artifact),
-        ):
-            return self.validator.validate_run(
-                platform="github",
-                inputs=Path("inputs"),
-                output=Path("out"),
-                runtime_source="a" * 40,
-                base_image="base@sha256:" + "b" * 64,
-                reviewer_image=self.reviewer_image,
-                external_run_url="https://example.test/run/1",
-                change_url="https://example.test/pr/2",
-                cleanup_status="success",
-            )
-
-    def test_success_requires_and_summarizes_every_stage_without_model_bodies(self) -> None:
-        summary = self._validate()
-        self.assertEqual(set(summary["seats"]), set(ACTIVE_REVIEWERS))
-        self.assertEqual(summary["posting"]["posted_thread_count"], 1)
-        self.assertEqual(summary["cleanup"], "success")
-        for reviewer in WITNESSED_REVIEWERS:
-            self.assertIs(summary["seats"][reviewer]["review"]["repository_read"], True)
-        self.assertNotIn("redacted-by-summary", repr(summary))
-        self.assertNotIn("model finding visible in the diff", repr(summary))
-
-    def test_healthy_panel_with_findings_fails_without_a_bound_repository_read(self) -> None:
-        for reviewer in WITNESSED_REVIEWERS:
-            with (
-                self.subTest(missing=reviewer),
-                self.assertRaisesRegex(
-                    self.validator.CanaryValidationError,
-                    f"{reviewer} repository read evidence is missing",
-                ),
-            ):
-                self._validate(missing=reviewer)
             for field, value in (
-                *((field, "wrong") for field in self.witnesses[reviewer]),
+                *((field, "wrong") for field in self.artifacts[witness_path(reviewer).name]),
                 ("observed", 1),  # 1 == True, but is not a verified boolean
                 ("observed", False),
-            ):
-                with (
-                    self.subTest(reviewer=reviewer, field=field, value=value),
-                    mock.patch.dict(self.witnesses[reviewer], {field: value}),
-                    self.assertRaisesRegex(
-                        self.validator.CanaryValidationError,
-                        f"{reviewer} repository read was not verified",
-                    ),
-                ):
-                    self._validate()
-
-    def test_one_seat_cannot_supply_another_seats_witness(self) -> None:
-        self.witnesses["claude"] = dict(self.witnesses["codex"])
-        with self.assertRaisesRegex(
-            self.validator.CanaryValidationError, "claude repository read was not verified"
-        ):
-            self._validate()
-
-    def test_incomplete_summary_has_one_redacted_shape(self) -> None:
-        summary = self.validator.build_incomplete_summary(
-            platform="gitlab",
-            runtime_source="a" * 40,
-            base_image="base",
-            reviewer_image="reviewer",
-            external_run_url="unavailable",
-            change_url="https://example.test/change",
-            cleanup_status="failure",
-        )
-        self.assertEqual(summary["seats"], {"status": "incomplete"})
-        self.assertEqual(summary["consensus"], {"status": "incomplete"})
-        self.assertEqual(summary["posting"], {"status": "incomplete"})
-        self.assertEqual(summary["cleanup"], "failure")
-        self.assertNotIn("token", repr(summary).lower())
-
-    def test_failed_or_ineligible_seat_fails_closed(self) -> None:
-        def failed(path: Path, schema: str):
-            value = self._artifact(path, schema)
-            if path.name == "opencode.json" and path.parent.name == "findings":
-                value.update(raw_finding_count=1, dropped_finding_count=1)
-            return value
-
-        with (
-            mock.patch.object(
-                self.validator,
-                "load_json_file",
-                return_value={"run_id": "run-1", "effective_config_sha256": "a" * 64},
-            ),
-            mock.patch.object(self.validator, "_load", side_effect=failed),
-            self.assertRaisesRegex(
-                self.validator.CanaryValidationError,
-                "opencode finding batch is not resolution-eligible",
-            ),
-        ):
-            self.validator.validate_run(
-                platform="gitlab",
-                inputs=Path("inputs"),
-                output=Path("out"),
-                runtime_source="a" * 40,
-                base_image="base",
-                reviewer_image="reviewer",
-                external_run_url="run",
-                change_url="change",
-                cleanup_status="success",
             )
+        ]
+        for name, field, value, message in (
+            ("findings/opencode", "dropped_finding_count", 1, "not resolution-eligible"),
+            ("findings/codex", "reviewer", "claude", "identity mismatch"),
+            ("critiques/codex", "critic", "claude", "identity mismatch"),
+            ("critiques/claude", "adapter_status", "model_error", "did not record success"),
+            ("findings/claude", "run_id", "other", "run identity does not match"),
+            ("critiques/claude", "effective_config_sha256", "b" * 64, "run identity"),
+            ("consensus.json", "panel_status", "degraded", "panel_status is not full"),
+            ("consensus.json", "successful_reviewers", ["claude"], "successful_reviewers"),
+            ("consensus.json", "resolution_eligible_reviewers", [], "resolution_eligible"),
+            ("post_result.json", "status", "stale_head", "posting did not succeed"),
+            ("post_result.json", "posted_discussions", [], "posted no finding thread"),
+            *witnesses,
+        ):
+            changes = {field: value}
+            if field == "dropped_finding_count":
+                changes["raw_finding_count"] = 1
+            with (
+                self.subTest(name=name, field=field, value=value),
+                mock.patch.dict(self.artifacts[name], changes),
+                self.assertRaisesRegex(self.panel.StepFailure, message),
+            ):
+                self._validate()
+
+    def test_missing_or_invalid_artifacts_fail_without_quoting_them(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "post" / "post_result.json"
+            path.parent.mkdir()
+            for content in (None, '{"secret":', '{"secret": "model output"}'):
+                if content is not None:
+                    path.write_text(content, encoding="utf-8")
+                with (
+                    self.subTest(content=content),
+                    self.assertRaises(self.panel.StepFailure) as failure,
+                ):
+                    self.panel._load(path, "post_result.schema.json")
+                self.assertEqual(
+                    str(failure.exception), "post/post_result.json is missing or invalid"
+                )
 
 
 class CandidateIdentityTests(unittest.TestCase):
@@ -577,13 +509,30 @@ class CandidateIdentityTests(unittest.TestCase):
             ):
                 self.identity.campaign_selection(value)
 
-    def test_input_only_cli_does_not_verify_unpulled_images(self) -> None:
+    def test_input_only_cli_writes_the_job_matrix_without_verifying_images(self) -> None:
         with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1"}),
             mock.patch.object(self.identity, "git_is_ancestor", return_value=True),
             mock.patch.object(self.identity.subprocess, "run") as run,
         ):
-            self.assertEqual(self.identity.cli(self._cli_args()), 0)
+            output = Path(tmp) / "output"
+            args = [*self._cli_args(), "--github-output", str(output)]
+            self.assertEqual(self.identity.cli(args), 0)
+            branch, matrix = output.read_text(encoding="utf-8").splitlines()
         run.assert_not_called()
+        self.assertEqual(branch, "branch=candidate-canary-7-1")
+        self.assertEqual(
+            json.loads(matrix.removeprefix("matrix=")),
+            [
+                {"campaign": campaign, "platform": platform}
+                for campaign in ("panel", "lifecycle")
+                for platform in ("github", "gitlab")
+            ],
+        )
+        self.assertEqual(
+            self.identity.job_matrix(["hostile"]), [{"campaign": "hostile", "platform": "gitlab"}]
+        )
 
     def test_attestation_failures_cannot_pass_with_source_in_unrelated_output(self) -> None:
         for role in ("base", "reviewer"):
@@ -627,83 +576,58 @@ class CandidateCollectionTests(unittest.TestCase):
         self.github = load_repository_script("canary_github_collection", GITHUB_ORCHESTRATOR)
         self.gitlab = load_repository_script("canary_gitlab_collection", GITLAB_ORCHESTRATOR)
 
-    def test_github_polls_status_with_one_end_to_end_deadline(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            state = Path(tmp) / "state.json"
-            state.write_text(
-                json.dumps({"branch": "candidate", "pr_number": "7"}),
-                encoding="utf-8",
-            )
-            commands: list[tuple[str, ...]] = []
+    def test_github_polls_the_run_that_the_pull_request_started(self) -> None:
+        commands: list[tuple[str, ...]] = []
 
-            def run(*command: str, **_kwargs: object) -> str:
-                commands.append(command)
-                if command[:3] == ("gh", "run", "list"):
-                    return json.dumps([{"databaseId": 9, "url": "run", "status": "queued"}])
-                if command[:3] == ("gh", "run", "view"):
-                    return json.dumps(
-                        {
-                            "databaseId": 9,
-                            "url": "run",
-                            "status": "completed",
-                            "conclusion": "success",
-                        }
-                    )
-                return ""
+        def run(*command: str, **_kwargs: object) -> str:
+            commands.append(command)
+            if command[:3] == ("gh", "run", "list"):
+                return json.dumps([{"databaseId": 9}])
+            if command[:3] == ("gh", "run", "view"):
+                return json.dumps({"url": "run", "status": "completed", "conclusion": "success"})
+            return ""
 
-            args = argparse.Namespace(
-                state=str(state), destination=str(Path(tmp) / "result"), timeout_seconds=7200
-            )
-            with (
-                mock.patch.object(self.github, "_run", side_effect=run),
-                mock.patch.object(self.github.shutil, "copytree"),
-            ):
-                result = self.github.collect_campaign(args)
-            self.assertEqual(result["external_run_url"], "run")
-            self.assertTrue(any(command[:3] == ("gh", "run", "view") for command in commands))
-            self.assertFalse(any("watch" in command for command in commands))
-            # Opening the PR already started the one review run; dispatching bills a second.
-            self.assertFalse(any(command[:3] == ("gh", "workflow", "run") for command in commands))
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(self.github, "_run", side_effect=run),
+            mock.patch.object(self.github.shutil, "copytree"),
+        ):
+            result = self.github.collect_panel("candidate", Path(tmp), time.monotonic() + 60)
+        self.assertEqual(result, {"run_id": 9, "url": "run"})
+        # Opening the PR already started the one review run; dispatching bills a second.
+        self.assertFalse(any(command[:3] == ("gh", "workflow", "run") for command in commands))
 
     def test_gitlab_discovers_mr_pipeline_once_then_polls_only_that_pipeline(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            state = Path(tmp) / "state.json"
-            state.write_text(json.dumps({"mr_iid": "7"}), encoding="utf-8")
-            discovery_requests = 0
-            pipeline_polls = iter(
-                [
-                    {"id": 11, "web_url": "pipeline", "status": "running"},
-                    {"id": 11, "web_url": "pipeline", "status": "success"},
-                ]
-            )
-
-            def request(_method: str, path: str, **_kwargs: object):
-                nonlocal discovery_requests
-                if path.endswith("merge_requests/7/pipelines"):
-                    discovery_requests += 1
-                    return [{"id": 11}]
-                if path.endswith("pipelines/11"):
-                    return next(pipeline_polls)
-                if path.endswith("pipelines/11/jobs?per_page=100"):
-                    return []
-                raise AssertionError(path)
-
-            args = argparse.Namespace(
-                state=str(state), destination=str(Path(tmp) / "result"), timeout_seconds=7200
-            )
-            with (
-                mock.patch.object(self.gitlab, "_request", side_effect=request),
-                mock.patch.object(self.gitlab.time, "sleep"),
-            ):
-                result = self.gitlab.collect_campaign(args)
-            self.assertEqual(discovery_requests, 1)
-            self.assertEqual(result["external_run_url"], "pipeline")
+        pipeline = {"id": 11, "web_url": "pipeline"}
+        responses = [
+            [{"id": 11}],
+            {**pipeline, "status": "running"},
+            {**pipeline, "status": "success"},
+            [],
+        ]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(self.gitlab, "_request", side_effect=responses) as request,
+            mock.patch.object(self.gitlab.time, "sleep"),
+        ):
+            result = self.gitlab.collect_panel("7", Path(tmp), time.monotonic() + 60)
+        self.assertEqual(
+            [
+                call.args[1].partition(f"{self.gitlab.DEMO_PROJECT}/")[2]
+                for call in request.mock_calls
+            ],
+            [
+                "merge_requests/7/pipelines",
+                "pipelines/11",
+                "pipelines/11",
+                "pipelines/11/jobs?per_page=100",
+            ],
+        )
+        self.assertEqual(result, {"pipeline": 11, "url": "pipeline"})
 
     def test_github_takes_each_witness_only_from_its_own_review_artifact(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            state = root / "state.json"
-            state.write_text('{"branch":"candidate"}', encoding="utf-8")
             artifacts = root / "artifacts"
             for name in (
                 "ai-review-inputs",
@@ -723,16 +647,13 @@ class CandidateCollectionTests(unittest.TestCase):
                         witness = artifacts / f"ai-review-{stage}-{seat}" / witness_path(claimed)
                         witness.parent.mkdir(exist_ok=True)
                         witness.write_text(f"{stage}-{seat}", encoding="utf-8")
-            args = argparse.Namespace(
-                state=state, destination=root / "collected", timeout_seconds=10
-            )
             with (
                 mock.patch.object(self.github, "await_new_run", return_value=12),
                 mock.patch.object(self.github, "await_success", return_value={"url": "run"}),
                 mock.patch.object(self.github, "download_run", return_value=artifacts),
             ):
-                self.github.collect_campaign(args)
-            collected = args.destination / "out" / WITNESS_DIR
+                self.github.collect_panel("candidate", root / "collected", 10)
+            collected = root / "collected/out" / WITNESS_DIR
             self.assertEqual(
                 {path.name: path.read_text() for path in collected.iterdir()},
                 {witness_path(seat).name: f"review-{seat}" for seat in WITNESSED_REVIEWERS},
@@ -741,8 +662,6 @@ class CandidateCollectionTests(unittest.TestCase):
     def test_gitlab_takes_each_witness_only_from_its_own_review_job(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            state = root / "state.json"
-            state.write_text('{"mr_iid":"7"}', encoding="utf-8")
             jobs = [
                 {
                     "id": job_id,
@@ -767,9 +686,6 @@ class CandidateCollectionTests(unittest.TestCase):
                         archive.writestr(f"out/{witness_path(claimed)}", job["name"])
                 return content.getvalue()
 
-            args = argparse.Namespace(
-                state=state, destination=root / "collected", timeout_seconds=10
-            )
             with (
                 mock.patch.object(self.gitlab, "_first_pipeline", return_value=12),
                 mock.patch.object(
@@ -778,8 +694,8 @@ class CandidateCollectionTests(unittest.TestCase):
                 mock.patch.object(self.gitlab, "_jobs", return_value=jobs),
                 mock.patch.object(self.gitlab, "_artifacts", side_effect=artifact),
             ):
-                self.gitlab.collect_campaign(args)
-            collected = args.destination / "out" / WITNESS_DIR
+                self.gitlab.collect_panel("7", root / "collected", 10)
+            collected = root / "collected/out" / WITNESS_DIR
             self.assertEqual(
                 {path.name: path.read_text() for path in collected.iterdir()},
                 {witness_path(seat).name: f"AI review: [{seat}]" for seat in WITNESSED_REVIEWERS},
@@ -792,25 +708,13 @@ class CandidateCanaryCleanupTests(unittest.TestCase):
         self.gitlab = load_repository_script("canary_gitlab_cleanup", GITLAB_ORCHESTRATOR)
 
     @staticmethod
-    def _gitlab_args(state: Path) -> argparse.Namespace:
+    def _args(workdir: Path) -> argparse.Namespace:
         return argparse.Namespace(
-            template=str(ROOT / "ai-review/ci/review.gitlab-ci.yml"),
             branch="candidate-test",
-            base_image="base",
-            reviewer_image="reviewer",
+            base_image="ghcr.io/example/ai-review-base:1.0-test@sha256:" + "a" * 64,
+            reviewer_image="ghcr.io/example/ai-review-reviewer:1.0-test@sha256:" + "b" * 64,
             runtime_source="c" * 40,
-            state=str(state),
-        )
-
-    @staticmethod
-    def _github_args(root: Path, state: Path) -> argparse.Namespace:
-        return argparse.Namespace(
-            workdir=str(root / "work"),
-            branch="candidate-test",
-            base_image=("ghcr.io/example/ai-review-base:1.0-test@sha256:" + "a" * 64),
-            reviewer_image=("ghcr.io/example/ai-review-reviewer:1.0-test@sha256:" + "b" * 64),
-            runtime_source="c" * 40,
-            state=str(state),
+            workdir=workdir,
         )
 
     def _github_run(
@@ -836,31 +740,16 @@ class CandidateCanaryCleanupTests(unittest.TestCase):
 
         return run
 
-    def test_missing_state_is_an_idempotent_cleanup(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            args = argparse.Namespace(state=str(Path(tmp) / "missing.json"))
-            with (
-                mock.patch.object(self.github, "_run") as github_run,
-                mock.patch.object(self.gitlab, "_request") as gitlab_request,
-            ):
-                self.github.cleanup_campaign(args)
-                self.gitlab.cleanup_campaign(args)
-            github_run.assert_not_called()
-            gitlab_request.assert_not_called()
-
     def test_github_branch_only_state_deletes_the_remote_branch(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            state = Path(tmp) / "state.json"
-            state.write_text(json.dumps({"branch": "candidate/test"}), encoding="utf-8")
-            with mock.patch.object(self.github, "_run") as run:
-                self.github.cleanup_campaign(argparse.Namespace(state=str(state)))
-            run.assert_called_once_with(
-                "gh",
-                "api",
-                "--method",
-                "DELETE",
-                "repos/seanleecoder/code-tribunal-demo/git/refs/heads/candidate/test",
-            )
+        with mock.patch.object(self.github, "_run") as run:
+            self.github.cleanup({"branch": "candidate/test"})
+        run.assert_called_once_with(
+            "gh",
+            "api",
+            "--method",
+            "DELETE",
+            "repos/seanleecoder/code-tribunal-demo/git/refs/heads/candidate/test",
+        )
 
     def test_github_records_branch_before_pull_request_creation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -870,23 +759,21 @@ class CandidateCanaryCleanupTests(unittest.TestCase):
             run = self._github_run(
                 commands, pr_error=self.github.GitHubCanaryError("creation failed")
             )
-            args = self._github_args(root, state)
+            args = self._args(root)
             with (
                 mock.patch.object(self.github, "_run", side_effect=run),
                 self.assertRaisesRegex(self.github.GitHubCanaryError, "creation failed"),
             ):
-                self.github.create_campaign(args)
+                self.github.create_panel(args)
             self.assertEqual(
                 json.loads(state.read_text(encoding="utf-8")),
-                {"branch": "candidate-test"},
+                {"branch": "candidate-test", "candidate": self.github.candidate_identity(args)},
             )
-            workflow = (root / "work/demo" / self.github.GITHUB_WORKFLOW).read_text(
-                encoding="utf-8"
-            )
+            workflow = (root / "demo" / self.github.GITHUB_WORKFLOW).read_text(encoding="utf-8")
             self.assertNotIn("AI_REVIEW_MANUAL", workflow)
             caller = self.github.GITHUB_CALLER
             self.assertEqual(
-                (root / "work/demo" / caller).read_bytes(),
+                (root / "demo" / caller).read_bytes(),
                 (self.github.ROOT / caller).read_bytes(),
             )
             self.assertIn(
@@ -919,14 +806,14 @@ class CandidateCanaryCleanupTests(unittest.TestCase):
             root = Path(tmp)
             commands: list[tuple[str, ...]] = []
             run = self._github_run(commands, demo_files={"src/gateway_access.py": "merged\n"})
-            args = self._github_args(root, root / "github-state.json")
+            args = self._args(root)
             with (
                 mock.patch.object(self.github, "_run", side_effect=run),
                 self.assertRaisesRegex(
                     self.github.GitHubCanaryError, "demo repository already contains"
                 ),
             ):
-                self.github.create_campaign(args)
+                self.github.create_panel(args)
             self.assertFalse(any("push" in command for command in commands))
 
             with (
@@ -937,7 +824,7 @@ class CandidateCanaryCleanupTests(unittest.TestCase):
                     self.gitlab.GitLabCanaryError, "demo repository already contains"
                 ),
             ):
-                self.gitlab.create_campaign(self._gitlab_args(root / "gitlab-state.json"))
+                self.gitlab.create_panel(args)
             commit.assert_not_called()
 
     def test_panel_requires_the_demo_helper_exports_on_both_platforms(self) -> None:
@@ -950,7 +837,7 @@ class CandidateCanaryCleanupTests(unittest.TestCase):
                 mock.patch.object(self.github, "_run", side_effect=run),
                 self.assertRaisesRegex(self.github.GitHubCanaryError, "access helper contract"),
             ):
-                self.github.create_campaign(self._github_args(root, root / "github.json"))
+                self.github.create_panel(self._args(root))
             self.assertFalse(any("push" in command for command in commands))
 
             with (
@@ -958,7 +845,7 @@ class CandidateCanaryCleanupTests(unittest.TestCase):
                 mock.patch.object(self.gitlab, "push_candidate_change") as push,
                 self.assertRaisesRegex(self.gitlab.GitLabCanaryError, "access helper contract"),
             ):
-                self.gitlab.create_campaign(self._gitlab_args(root / "gitlab.json"))
+                self.gitlab.create_panel(self._args(root))
             push.assert_not_called()
 
     def test_gitlab_records_template_branch_before_demo_mutation(self) -> None:
@@ -967,7 +854,7 @@ class CandidateCanaryCleanupTests(unittest.TestCase):
             commits = iter(
                 [
                     {"id": "d" * 40},
-                    self.gitlab.GitLabCanaryError("demo commit failed", status=500),
+                    self.gitlab.GitLabCanaryError("demo commit failed"),
                 ]
             )
 
@@ -977,7 +864,7 @@ class CandidateCanaryCleanupTests(unittest.TestCase):
                     raise result
                 return result
 
-            args = self._gitlab_args(state)
+            args = self._args(Path(tmp))
             with (
                 mock.patch.object(self.gitlab, "_commit", side_effect=commit),
                 mock.patch.object(self.gitlab, "_raw_file", return_value=DEMO_ACCESS_SOURCE),
@@ -985,10 +872,14 @@ class CandidateCanaryCleanupTests(unittest.TestCase):
                 mock.patch.object(self.gitlab, "_request", return_value={}),
                 self.assertRaisesRegex(self.gitlab.GitLabCanaryError, "demo commit failed"),
             ):
-                self.gitlab.create_campaign(args)
+                self.gitlab.create_panel(args)
             self.assertEqual(
                 json.loads(state.read_text(encoding="utf-8")),
-                {"branch": "candidate-test", "template_sha": "d" * 40},
+                {
+                    "branch": "candidate-test",
+                    "candidate": self.gitlab.candidate_identity(args),
+                    "template_sha": "d" * 40,
+                },
             )
 
     def test_gitlab_protects_the_branch_before_it_exists_and_waits_before_the_mr(self) -> None:
@@ -1016,7 +907,7 @@ class CandidateCanaryCleanupTests(unittest.TestCase):
             return {"id": "d" * 40}
 
         with tempfile.TemporaryDirectory() as tmp:
-            args = self._gitlab_args(Path(tmp) / "state.json")
+            args = self._args(Path(tmp))
             with (
                 mock.patch.object(self.gitlab, "_commit", side_effect=commit),
                 mock.patch.object(self.gitlab, "_raw_file", return_value=DEMO_ACCESS_SOURCE),
@@ -1024,7 +915,7 @@ class CandidateCanaryCleanupTests(unittest.TestCase):
                 mock.patch.object(self.gitlab, "_request", side_effect=request),
                 mock.patch.object(self.gitlab.time, "sleep"),
             ):
-                self.gitlab.create_campaign(args)
+                self.gitlab.create_panel(args)
         demo = f"commit:{self.gitlab.DEMO_PROJECT}"
         self.assertLess(events.index("protect"), events.index(demo))
         self.assertEqual(events[events.index(demo) + 1 :], ["check", "check", "check", "open_mr"])
@@ -1048,325 +939,89 @@ class CandidateCanaryCleanupTests(unittest.TestCase):
         )
 
     def test_gitlab_cleanup_attempts_every_resource_and_aggregates_failures(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            state = Path(tmp) / "state.json"
-            state.write_text(
-                json.dumps({"branch": "candidate/test", "mr_iid": "7"}),
-                encoding="utf-8",
-            )
-            calls: list[tuple[str, str]] = []
-
-            def request(method: str, path: str, **_kwargs: object) -> None:
-                calls.append((method, path))
-                if method == "DELETE":
-                    self.assertEqual(_kwargs, {"allow_missing": True, "idempotent": True})
-                if len(calls) == 1:
-                    raise self.gitlab.GitLabCanaryError("close failed", status=500)
-
+        state = {"branch": "candidate/test", "mr_iid": "7"}
+        for cleanup, methods in (
+            (self.gitlab.cleanup, ["PUT", "DELETE", "DELETE", "DELETE"]),
+            (self.gitlab.cleanup_lifecycle, ["DELETE", "PUT", "DELETE", "DELETE", "DELETE"]),
+        ):
+            errors = [self.gitlab.GitLabCanaryError(f"failure {n}") for n in range(len(methods))]
             with (
-                mock.patch.object(self.gitlab, "_request", side_effect=request),
-                self.assertRaisesRegex(self.gitlab.GitLabCanaryError, "close failed"),
+                self.subTest(cleanup=cleanup.__name__),
+                mock.patch.object(self.gitlab, "_request", side_effect=errors) as request,
+                self.assertRaisesRegex(
+                    self.gitlab.GitLabCanaryError, f"failure 0; .*failure {len(methods) - 1}"
+                ),
             ):
-                self.gitlab.cleanup_campaign(argparse.Namespace(state=str(state)))
-            self.assertEqual(len(calls), 4)
-            self.assertEqual(
-                [method for method, _path in calls],
-                ["PUT", "DELETE", "DELETE", "DELETE"],
-            )
-
-    def test_gitlab_request_can_treat_404_as_already_removed(self) -> None:
-        error = urllib.error.HTTPError("https://gitlab.test", 404, "missing", {}, None)
-        with (
-            mock.patch.dict("os.environ", {"GITLAB_CANARY_TOKEN": "token"}),
-            mock.patch("urllib.request.urlopen", side_effect=error),
-        ):
-            self.assertIsNone(self.gitlab._request("DELETE", "resource", allow_missing=True))
-
-        error = urllib.error.HTTPError("https://gitlab.test", 500, "failed", {}, None)
-        with (
-            mock.patch.dict("os.environ", {"GITLAB_CANARY_TOKEN": "token"}),
-            mock.patch("urllib.request.urlopen", side_effect=error),
-            self.assertRaises(self.gitlab.GitLabCanaryError) as raised,
-        ):
-            self.gitlab._request("DELETE", "resource")
-        self.assertEqual(raised.exception.status, 500)
+                cleanup(state)
+            self.assertEqual([call.args[0] for call in request.mock_calls], methods)
+            self.assertTrue(all(call.kwargs["allow_missing"] for call in request.mock_calls))
+            self.assertIn("candidate%2Ftest", request.call_args.args[1])
 
 
 class GitLabCanaryTransportTests(unittest.TestCase):
+    PATH = "projects/1?private-query"
+
     def setUp(self) -> None:
         self.gitlab = load_repository_script("canary_gitlab", GITLAB_ORCHESTRATOR)
-        patch = mock.patch.dict(os.environ, {"GITLAB_CANARY_TOKEN": "fixture-only-token"})
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.enterContext(
+            mock.patch.dict(os.environ, {"GITLAB_CANARY_TOKEN": "fixture-only-token"})
+        )
+        self.sleep = self.enterContext(mock.patch.object(self.gitlab.time, "sleep"))
+        self.urlopen = self.enterContext(mock.patch.object(self.gitlab.urllib.request, "urlopen"))
 
-    def test_polling_retries_transient_timeout_then_reads_the_response(self) -> None:
-        with (
-            mock.patch.object(
-                self.gitlab.urllib.request,
-                "urlopen",
-                side_effect=[
-                    TimeoutError("read timed out"),
-                    io.BytesIO(b'{"status":"running"}'),
-                ],
-            ) as request,
-            mock.patch.object(self.gitlab.time, "sleep") as sleep,
-        ):
-            self.assertEqual(
-                self.gitlab._request("GET", "projects/1/pipelines/2"), {"status": "running"}
-            )
-        self.assertEqual(request.call_count, 2)
-        sleep.assert_called_once_with(1)
+    @staticmethod
+    def _http_error(status: int) -> urllib.error.HTTPError:
+        return urllib.error.HTTPError(
+            "https://fixture?private-query", status, "fixture-only-token", {}, None
+        )
 
-    def test_transport_failures_are_bounded_and_mutations_are_never_replayed(self) -> None:
-        for method, count in (("GET", 3), ("POST", 1), ("PUT", 1), ("DELETE", 1)):
-            with (
-                self.subTest(method=method),
-                mock.patch.object(
-                    self.gitlab.urllib.request,
-                    "urlopen",
-                    side_effect=urllib.error.URLError("connection reset"),
-                ) as request,
-                mock.patch.object(self.gitlab.time, "sleep") as sleep,
-                self.assertRaisesRegex(
-                    self.gitlab.GitLabCanaryError, f"after {count} attempt"
-                ) as failure,
-            ):
-                self.gitlab._request(method, "projects/1/pipelines/2?private-query")
-            self.assertEqual(request.call_count, count)
-            self.assertEqual(sleep.call_count, count - 1)
-            self.assertNotIn("fixture-only-token", str(failure.exception))
-            self.assertNotIn("private-query", str(failure.exception))
-            self.assertEqual(failure.exception.transient, method == "GET")
-
-    def test_http_failures_preserve_the_existing_status_and_missing_contract(self) -> None:
-        error = urllib.error.HTTPError("https://fixture", 404, "missing", {}, None)
-        with mock.patch.object(self.gitlab.urllib.request, "urlopen", side_effect=error) as request:
-            self.assertIsNone(self.gitlab._request("GET", "projects/1", allow_missing=True))
-            with self.assertRaises(self.gitlab.GitLabCanaryError) as failure:
-                self.gitlab._request("GET", "projects/1")
-        self.assertEqual(failure.exception.status, 404)
-        self.assertEqual(request.call_count, 2)
-
-    def test_transient_http_errors_recover_and_exhaust_without_replaying_mutations(self) -> None:
-        for status in (429, 502, 503, 504):
-            for method in ("GET", "POST", "PUT", "DELETE", "PATCH"):
-                error = urllib.error.HTTPError(
-                    "https://fixture?private-query", status, "fixture-only-token", {}, None
-                )
-                attempts = 3 if method == "GET" else 1
-                with (
-                    self.subTest(status=status, method=method),
-                    mock.patch.object(
-                        self.gitlab.urllib.request, "urlopen", side_effect=error
-                    ) as request,
-                    mock.patch.object(self.gitlab.time, "sleep") as sleep,
-                    self.assertRaises(self.gitlab.GitLabCanaryError) as failure,
-                ):
-                    self.gitlab._request(method, "projects/1?private-query")
-                self.assertEqual(request.call_count, attempts)
-                self.assertEqual(
-                    sleep.call_args_list, [mock.call(1), mock.call(2)] if method == "GET" else []
-                )
-                self.assertEqual(failure.exception.status, status)
-                self.assertEqual(failure.exception.transient, method == "GET")
-                self.assertNotIn("private-query", str(failure.exception))
-                self.assertNotIn("fixture-only-token", str(failure.exception))
-            with (
-                self.subTest(recovery=status),
-                mock.patch.object(
-                    self.gitlab.urllib.request,
-                    "urlopen",
-                    side_effect=[
-                        error,
-                        io.BytesIO(b'{"status":"running"}'),
-                    ],
-                ) as request,
-                mock.patch.object(self.gitlab.time, "sleep") as sleep,
-            ):
-                self.assertEqual(self.gitlab._request("GET", "projects/1"), {"status": "running"})
-            self.assertEqual(request.call_count, 2)
-            sleep.assert_called_once_with(1)
-
-    def test_new_transport_classes_retry_open_and_read_failures_only_for_get(self) -> None:
-        errors = (
-            ConnectionError("fixture-only-token"),
+    def test_only_replayable_calls_retry_and_errors_are_redacted(self) -> None:
+        transient = (
+            *(self._http_error(status) for status in (429, 502, 503, 504)),
+            TimeoutError("fixture-only-token"),
             ConnectionResetError("fixture-only-token"),
-            http.client.HTTPException("fixture-only-token"),
+            urllib.error.URLError("fixture-only-token"),
             http.client.IncompleteRead(b"fixture-only-token", 40),
-            http.client.RemoteDisconnected("fixture-only-token"),
             ssl.SSLError("fixture-only-token"),
         )
-        for error in errors:
-            for phase in ("open", "read"):
-
-                def fail(*args, error=error, phase=phase, **kwargs):
-                    if phase == "open":
-                        raise error
-                    response = mock.MagicMock()
-                    response.__enter__.return_value = response
-                    response.read.side_effect = error
-                    return response
-
-                for method in ("GET", "POST", "PUT", "DELETE", "PATCH"):
-                    attempts = 3 if method == "GET" else 1
-                    with (
-                        self.subTest(error=type(error), phase=phase, method=method),
-                        mock.patch.object(
-                            self.gitlab.urllib.request, "urlopen", side_effect=fail
-                        ) as request,
-                        mock.patch.object(self.gitlab.time, "sleep") as sleep,
-                        self.assertRaises(self.gitlab.GitLabCanaryError) as failure,
-                    ):
-                        self.gitlab._request(method, "projects/1?private-query")
-                    self.assertEqual(request.call_count, attempts)
-                    self.assertEqual(
-                        sleep.call_args_list,
-                        [mock.call(1), mock.call(2)] if method == "GET" else [],
-                    )
-                    self.assertIn(f"after {attempts} attempt", str(failure.exception))
-                    self.assertNotIn("private-query", str(failure.exception))
-                    self.assertNotIn("fixture-only-token", str(failure.exception))
-                first = error if phase == "open" else fail()
+        permanent = tuple(self._http_error(status) for status in (400, 401, 403, 404, 409, 500))
+        for error in (*transient, *permanent):
+            for method, allow_missing, replayable in (
+                ("GET", False, True),
+                ("DELETE", True, True),
+                ("DELETE", False, False),
+                ("POST", False, False),
+                ("PUT", True, False),
+            ):
+                if allow_missing and getattr(error, "code", None) == 404:
+                    continue
+                retried = replayable and error in transient
+                self.urlopen.reset_mock()
+                self.sleep.reset_mock()
+                self.urlopen.side_effect = error
                 with (
-                    mock.patch.object(
-                        self.gitlab.urllib.request,
-                        "urlopen",
-                        side_effect=[
-                            first,
-                            io.BytesIO(b"trace"),
-                        ],
-                    ) as request,
-                    mock.patch.object(self.gitlab.time, "sleep") as sleep,
+                    self.subTest(error=error, method=method, allow_missing=allow_missing),
+                    self.assertRaises(self.gitlab.GitLabCanaryError) as failure,
                 ):
-                    self.assertEqual(self.gitlab._request("GET", "projects/1", raw=True), b"trace")
-                self.assertEqual(request.call_count, 2)
-                sleep.assert_called_once_with(1)
-
-    def test_rate_limit_retry_after_is_bounded_and_invalid_values_use_backoff(self) -> None:
-        now = 1_000_000_000
-        for header, delay in (
-            ("0", 0),
-            ("7", 7),
-            (" 8 ", 8),
-            ("999", 30),
-            ("Sun, 09 Sep 2001 01:46:45 GMT", 5),
-            ("Sun, 09 Sep 2001 01:49:40 GMT", 30),
-            ("Sun, 09 Sep 2001 01:46:00 GMT", 0),
-            ("invalid", 1),
-            ("-1", 1),
-            ("1.5", 1),
-            ("", 1),
-            (None, 1),
-        ):
-            headers = {} if header is None else {"Retry-After": header}
-            error = urllib.error.HTTPError("https://fixture", 429, "limited", headers, None)
-            with (
-                self.subTest(header=header),
-                mock.patch.object(self.gitlab.time, "time", return_value=now),
-                mock.patch.object(
-                    self.gitlab.urllib.request,
-                    "urlopen",
-                    side_effect=[
-                        error,
-                        io.BytesIO(b"{}"),
-                    ],
-                ),
-                mock.patch.object(self.gitlab.time, "sleep") as sleep,
-            ):
-                self.assertEqual(self.gitlab._request("GET", "projects/1"), {})
-            sleep.assert_called_once_with(delay)
-        error = urllib.error.HTTPError(
-            "https://fixture", 429, "limited", {"Retry-After": "invalid"}, None
-        )
-        with (
-            mock.patch.object(self.gitlab.urllib.request, "urlopen", side_effect=error),
-            mock.patch.object(self.gitlab.time, "sleep") as sleep,
-            self.assertRaises(self.gitlab.GitLabCanaryError),
-        ):
-            self.gitlab._request("GET", "projects/1")
-        self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
-
-    def test_transient_http_errors_during_response_reads_recover(self) -> None:
-        for status in (429, 502, 503, 504):
-            first = mock.MagicMock()
-            first.__enter__.return_value = first
-            first.read.side_effect = urllib.error.HTTPError(
-                "https://fixture", status, "transient", {}, None
-            )
-            with (
-                self.subTest(status=status),
-                mock.patch.object(
-                    self.gitlab.urllib.request,
-                    "urlopen",
-                    side_effect=[
-                        first,
-                        io.BytesIO(b"{}"),
-                    ],
-                ) as request,
-                mock.patch.object(self.gitlab.time, "sleep") as sleep,
-            ):
-                self.assertEqual(self.gitlab._request("GET", "projects/1"), {})
-            self.assertEqual(request.call_count, 2)
-            sleep.assert_called_once_with(1)
-
-    def test_permanent_http_errors_never_retry(self) -> None:
-        for status in (400, 401, 403, 404, 409, 500):
-            error = urllib.error.HTTPError("https://fixture", status, "permanent", {}, None)
-            with (
-                self.subTest(status=status),
-                mock.patch.object(
-                    self.gitlab.urllib.request, "urlopen", side_effect=error
-                ) as request,
-                mock.patch.object(self.gitlab.time, "sleep") as sleep,
-                self.assertRaises(self.gitlab.GitLabCanaryError) as failure,
-            ):
-                self.gitlab._request("GET", "projects/1")
-            self.assertEqual(failure.exception.status, status)
-            self.assertFalse(failure.exception.transient)
-            request.assert_called_once()
-            sleep.assert_not_called()
-
-    def test_cleanup_delete_retries_and_accepts_an_already_deleted_resource(self) -> None:
-        for failure in (
-            urllib.error.HTTPError("https://fixture", 503, "unavailable", {}, None),
-            ssl.SSLError("lost response"),
-        ):
-            for missing in (False, True):
-                result = (
-                    urllib.error.HTTPError("https://fixture", 404, "missing", {}, None)
-                    if missing
-                    else io.BytesIO(b"")
+                    self.gitlab._request(method, self.PATH, allow_missing=allow_missing)
+                self.assertEqual(
+                    self.sleep.call_args_list, [mock.call(5), mock.call(10)] if retried else []
                 )
-                with (
-                    self.subTest(failure=type(failure), missing=missing),
-                    mock.patch.object(
-                        self.gitlab.urllib.request, "urlopen", side_effect=[failure, result]
-                    ) as request,
-                    mock.patch.object(self.gitlab.time, "sleep") as sleep,
-                ):
-                    self.assertIsNone(
-                        self.gitlab._request(
-                            "DELETE", "resource", allow_missing=True, idempotent=True
-                        )
-                    )
-                self.assertEqual(request.call_count, 2)
-                sleep.assert_called_once_with(1)
+                self.assertEqual(self.urlopen.call_count, 3 if retried else 1)
+                self.assertEqual(failure.exception.transient, retried)
+                self.assertNotIn("private-query", str(failure.exception))
+                self.assertNotIn("fixture-only-token", str(failure.exception))
 
-    def test_idempotent_opt_in_refuses_other_mutations_and_missing_false(self) -> None:
-        for method, missing in (
-            ("GET", True),
-            ("POST", True),
-            ("PUT", True),
-            ("PATCH", True),
-            ("DELETE", False),
-        ):
-            with (
-                self.subTest(method=method, missing=missing),
-                mock.patch.object(self.gitlab.urllib.request, "urlopen") as request,
-                self.assertRaisesRegex(self.gitlab.GitLabCanaryError, "require DELETE"),
-            ):
-                self.gitlab._request(method, "resource", allow_missing=missing, idempotent=True)
-            request.assert_not_called()
+    def test_a_retry_recovers_from_open_and_read_failures(self) -> None:
+        broken = mock.MagicMock()
+        broken.__enter__.return_value.read.side_effect = TimeoutError("read timed out")
+        for first in (self._http_error(503), broken):
+            self.urlopen.side_effect = [first, io.BytesIO(b'{"status":"running"}')]
+            self.assertEqual(self.gitlab._request("GET", self.PATH), {"status": "running"})
+
+    def test_an_already_deleted_resource_is_accepted_after_a_lost_response(self) -> None:
+        self.urlopen.side_effect = [ssl.SSLError("lost response"), self._http_error(404)]
+        self.assertIsNone(self.gitlab._request("DELETE", self.PATH, allow_missing=True))
 
 
 class GitLabCanaryPollingTests(unittest.TestCase):
@@ -1374,128 +1029,49 @@ class GitLabCanaryPollingTests(unittest.TestCase):
         self.gitlab = load_repository_script("canary_gitlab", GITLAB_ORCHESTRATOR)
         self.now = 0.0
         self.sleeps: list[float] = []
-        for patch in (
-            mock.patch.object(self.gitlab.time, "monotonic", side_effect=lambda: self.now),
-            mock.patch.object(self.gitlab.time, "sleep", side_effect=self._sleep),
-        ):
-            patch.start()
-            self.addCleanup(patch.stop)
+        self.enterContext(
+            mock.patch.object(self.gitlab.time, "monotonic", side_effect=lambda: self.now)
+        )
+        self.enterContext(mock.patch.object(self.gitlab.time, "sleep", side_effect=self._sleep))
 
     def _sleep(self, delay: float) -> None:
         self.sleeps.append(delay)
         self.now += delay
 
-    def _poll(self, protection: bool, tmp: str, timeout: int = 20):
-        if protection:
-            return self.gitlab._await_protection("candidate", timeout_seconds=timeout)
-        state = Path(tmp) / "state.json"
-        state.write_text(json.dumps({"mr_iid": "7"}), encoding="utf-8")
-        return self.gitlab.collect_campaign(
-            argparse.Namespace(
-                state=str(state), destination=str(Path(tmp) / "out"), timeout_seconds=timeout
-            )
-        )
-
-    def test_polling_recovers_after_exhausted_request_retries(self) -> None:
-        for protection in (False, True):
-            self.now = 0
-            responses = (
-                [b'{"protected":true}']
-                if protection
-                else [
-                    b'[{"id":11}]',
-                    b'{"id":11,"status":"success","web_url":"pipeline"}',
-                    b"[]",
-                ]
-            )
-            with (
-                self.subTest(protection=protection),
-                tempfile.TemporaryDirectory() as tmp,
-                mock.patch.dict(os.environ, {"GITLAB_CANARY_TOKEN": "fixture-only-token"}),
-                mock.patch.object(
-                    self.gitlab.urllib.request,
-                    "urlopen",
-                    side_effect=[
-                        *[ssl.SSLError("fixture-only-token") for _ in range(3)],
-                        *[io.BytesIO(body) for body in responses],
-                    ],
-                ),
-            ):
-                self._poll(protection, tmp)
-
-    def test_both_deadlines_include_last_transient_error_and_cap_sleep(self) -> None:
-        for protection in (False, True):
+    def test_deadlines_name_the_last_transient_error_and_cap_the_sleep(self) -> None:
+        outage = self.gitlab.GitLabCanaryError("sanitized outage", transient=True)
+        for wait, sleeps in (
+            (lambda: self.gitlab._await_protection("candidate", timeout_seconds=3), [2, 1]),
+            (lambda: self.gitlab._first_pipeline("7", 3), [3]),
+        ):
             self.now = 0
             self.sleeps.clear()
             with (
-                self.subTest(protection=protection),
-                tempfile.TemporaryDirectory() as tmp,
-                mock.patch.object(
-                    self.gitlab,
-                    "_request",
-                    side_effect=self.gitlab.GitLabCanaryError("sanitized outage", transient=True),
-                ),
+                self.subTest(sleeps=sleeps),
+                mock.patch.object(self.gitlab, "_request", side_effect=outage),
                 self.assertRaisesRegex(
                     self.gitlab.GitLabCanaryError, "last transient error: sanitized outage"
                 ),
             ):
-                self._poll(protection, tmp, timeout=3)
-            self.assertEqual(self.now, 3)
-            self.assertEqual(self.sleeps, [2, 1] if protection else [3])
+                wait()
+            self.assertEqual(self.sleeps, sleeps)
 
-    def test_permanent_errors_fail_immediately_in_both_loops(self) -> None:
-        for protection in (False, True):
-            with (
-                self.subTest(protection=protection),
-                tempfile.TemporaryDirectory() as tmp,
-                mock.patch.object(
-                    self.gitlab,
-                    "_request",
-                    side_effect=self.gitlab.GitLabCanaryError("forbidden", status=403),
-                ) as request,
-                self.assertRaisesRegex(self.gitlab.GitLabCanaryError, "forbidden"),
-            ):
-                self._poll(protection, tmp)
-            request.assert_called_once()
-        self.assertEqual(self.sleeps, [])
-
-    def test_pipeline_poll_outage_retains_discovery_and_settled_failure_is_immediate(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            mock.patch.object(
-                self.gitlab,
-                "_request",
-                side_effect=[
-                    [{"id": 11}],
-                    self.gitlab.GitLabCanaryError("outage", transient=True),
-                    {"id": 11, "status": "failed"},
-                ],
-            ) as request,
-            self.assertRaisesRegex(self.gitlab.GitLabCanaryError, "pipeline 11 ended failed"),
+    def test_an_outage_is_ridden_out_but_a_permanent_error_or_failure_is_immediate(self) -> None:
+        outage = self.gitlab.GitLabCanaryError("outage", transient=True)
+        for responses, message in (
+            ([outage, {"status": "failed"}], "pipeline 11 ended failed"),
+            ([self.gitlab.GitLabCanaryError("forbidden")], "forbidden"),
         ):
-            self._poll(False, tmp)
-        self.assertEqual(request.call_count, 3)
-        self.assertEqual(request.call_args_list[-1], request.call_args_list[-2])
-        self.assertEqual(self.sleeps, [15])
-
-    def test_artifact_collection_does_not_restart_pipeline_polling(self) -> None:
-        for final in (
-            self.gitlab.GitLabCanaryError("job-list outage", transient=True),
-            [{"id": 33, "status": "success", "artifacts_file": {"filename": "out.zip"}}],
-        ):
-            responses = [
-                [{"id": 11}],
-                {"id": 11, "status": "success", "web_url": "pipeline"},
-                final,
-            ]
-            if isinstance(final, list):
-                responses.append(self.gitlab.GitLabCanaryError("artifact outage", transient=True))
+            self.sleeps.clear()
             with (
-                self.subTest(final=type(final)),
-                tempfile.TemporaryDirectory() as tmp,
+                self.subTest(message=message),
                 mock.patch.object(self.gitlab, "_request", side_effect=responses) as request,
-                self.assertRaisesRegex(self.gitlab.GitLabCanaryError, "outage"),
+                self.assertRaisesRegex(self.gitlab.GitLabCanaryError, message),
             ):
-                self._poll(False, tmp)
+                self.gitlab._succeeded(11, 60)
             self.assertEqual(request.call_count, len(responses))
-        self.assertEqual(self.sleeps, [])
+            self.assertEqual(self.sleeps, [15] * (len(responses) - 1))
+
+
+if __name__ == "__main__":
+    unittest.main()

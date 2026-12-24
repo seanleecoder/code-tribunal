@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import tempfile
 import time
 import unittest
 import zipfile
@@ -30,8 +29,7 @@ ARGS = argparse.Namespace(
 
 class MockTemplateTests(unittest.TestCase):
     def test_mock_template_switches_every_stage_without_fixing_the_scenario(self) -> None:
-        source = (ROOT / "ai-review/ci/review.gitlab-ci.yml").read_text(encoding="utf-8")
-        template = canary.candidate_template(source, ARGS, mock=True)
+        template = canary.candidate_template(ARGS, mock=True)
         prefixed = [line for line in template.splitlines() if "- env -u " in line]
         self.assertEqual(len(prefixed), 5)
         for line in prefixed:
@@ -45,17 +43,13 @@ class MockTemplateTests(unittest.TestCase):
         self.assertNotIn(lifecycle.SCENARIO_VARIABLE, template)
 
     def test_real_panel_template_is_unchanged_by_the_mock_option(self) -> None:
-        source = (ROOT / "ai-review/ci/review.gitlab-ci.yml").read_text(encoding="utf-8")
-        template = canary.candidate_template(source, ARGS)
+        template = canary.candidate_template(ARGS)
         self.assertNotIn("AI_REVIEW_LOCAL_MOCK=1", template)
         self.assertIn("AI_REVIEW_LOCAL_MOCK=0", template)
 
 
 class ScenarioVariableTests(unittest.TestCase):
     def test_lifecycle_updates_the_existing_file_after_drift_checks(self) -> None:
-        args = argparse.Namespace(
-            **vars(ARGS), template=ROOT / "ai-review/ci/review.gitlab-ci.yml", state="unused"
-        )
         for drifted, source in (
             (False, DEMO_ACCESS_SOURCE),
             (True, DEMO_ACCESS_SOURCE + "\n\n" + common.LIFECYCLE_FIXTURE),
@@ -65,15 +59,14 @@ class ScenarioVariableTests(unittest.TestCase):
                 mock.patch.object(lifecycle, "_raw_file", return_value=source) as read,
                 mock.patch.object(lifecycle, "set_scenario") as scenario,
                 mock.patch.object(lifecycle, "push_candidate_change", return_value={}) as push,
-                mock.patch.object(lifecycle, "write_state"),
             ):
                 if drifted:
                     with self.assertRaisesRegex(lifecycle.GitLabCanaryError, "already defines"):
-                        lifecycle.create_lifecycle(args)
+                        lifecycle.create_lifecycle(ARGS)
                     scenario.assert_not_called()
                     push.assert_not_called()
                 else:
-                    lifecycle.create_lifecycle(args)
+                    lifecycle.create_lifecycle(ARGS)
                     scenario.assert_called_once_with("blocking")
                     [change] = push.call_args.kwargs["fixture"]
                     self.assertEqual(change["action"], "update")
@@ -96,17 +89,6 @@ class ScenarioVariableTests(unittest.TestCase):
             lifecycle.set_scenario("blocking_alt")
         methods = [method for method, _ in calls]
         self.assertEqual(methods, ["PUT", "POST", "PUT"])
-
-    def test_cleanup_deletes_the_variable_and_still_tears_down_branches(self) -> None:
-        with (
-            mock.patch.object(
-                lifecycle, "_request", side_effect=canary.GitLabCanaryError("HTTP 500")
-            ),
-            mock.patch.object(lifecycle, "cleanup_campaign") as teardown,
-            self.assertRaisesRegex(canary.GitLabCanaryError, "HTTP 500"),
-        ):
-            lifecycle.cleanup_lifecycle(argparse.Namespace(state="unused"))
-        teardown.assert_called_once()
 
 
 class LifecycleStepTests(unittest.TestCase):
@@ -252,7 +234,7 @@ class LifecycleStepTests(unittest.TestCase):
             ) as request,
             mock.patch.object(lifecycle.time, "sleep") as sleep,
             self.assertRaisesRegex(
-                lifecycle.LifecycleFailure, "is ci_still_running, expected it to be mergeable"
+                lifecycle.StepFailure, "is ci_still_running, expected it to be mergeable"
             ),
         ):
             driver.step_blocker_does_not_block()
@@ -270,7 +252,7 @@ class LifecycleStepTests(unittest.TestCase):
                     ) as request,
                     mock.patch.object(lifecycle.time, "sleep") as sleep,
                     self.assertRaisesRegex(
-                        lifecycle.LifecycleFailure, f"is {status}, expected it to be mergeable"
+                        lifecycle.StepFailure, f"is {status}, expected it to be mergeable"
                     ),
                 ):
                     driver.step_blocker_does_not_block()
@@ -298,65 +280,27 @@ class LifecycleStepTests(unittest.TestCase):
         driver = self._driver()
         with (
             mock.patch.object(driver, "_archives", return_value=[]),
-            self.assertRaisesRegex(lifecycle.LifecycleFailure, "one findings artifact per"),
+            self.assertRaisesRegex(lifecycle.StepFailure, "one findings artifact per"),
         ):
             driver.reviewer_results(4)
 
-    def test_malformed_reviewer_artifacts_produce_a_redacted_failed_summary(self) -> None:
-        for directory in ("findings",):
-            for content in (
-                b'{"secret":"private reviewer output",',
-                b'{"secret":"private reviewer output\xff"}',
+    def test_malformed_reviewer_artifacts_fail_without_quoting_them(self) -> None:
+        driver = self._driver()
+        for content in (
+            b'{"secret":"private reviewer output",',
+            b'{"secret":"private reviewer output\xff"}',
+        ):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                archive.writestr("out/findings/claude.json", content)
+            with (
+                self.subTest(content=content),
+                zipfile.ZipFile(buffer) as archive,
+                mock.patch.object(driver, "_archives", return_value=[archive]),
+                self.assertRaises(lifecycle.StepFailure) as failure,
             ):
-                with self.subTest(directory=directory, content=content):
-                    driver = self._driver()
-                    buffer = io.BytesIO()
-                    with zipfile.ZipFile(buffer, "w") as archive:
-                        archive.writestr(f"out/{directory}/cursor.json", content)
-                    buffer.seek(0)
-                    with (
-                        tempfile.TemporaryDirectory() as tmp,
-                        zipfile.ZipFile(buffer) as archive,
-                        mock.patch.object(driver, "_archives", return_value=[archive]),
-                        mock.patch.object(driver, "first_run", return_value=9),
-                        mock.patch.object(
-                            driver,
-                            "complete",
-                            return_value=(10, {"status": "success", "created_discussions": 1}),
-                        ),
-                        mock.patch.object(
-                            driver,
-                            "threads",
-                            return_value=[{"id": 11, "path": lifecycle.LIFECYCLE_FIXTURE_PATH}],
-                        ),
-                        mock.patch.object(driver, "step_changed_body") as next_step,
-                        mock.patch.object(lifecycle, "GitLabLifecycle", return_value=driver),
-                    ):
-                        state = Path(tmp) / "state.json"
-                        state.write_text('{"mr_iid":"3"}', encoding="utf-8")
-                        summary = Path(tmp) / "summary.json"
-                        args = argparse.Namespace(
-                            state=state, timeout_seconds=60, summary_out=summary
-                        )
-                        self.assertEqual(lifecycle.run_lifecycle(args), 1)
-                        next_step.assert_not_called()
-                        written = json.loads(summary.read_text(encoding="utf-8"))
-                    self.assertEqual(
-                        written["schema_version"], "candidate_canary_lifecycle_summary.v1"
-                    )
-                    self.assertEqual(written["platform"], "gitlab")
-                    self.assertFalse(written["passed"])
-                    self.assertEqual(
-                        written["steps"],
-                        [
-                            {
-                                "name": "create",
-                                "passed": False,
-                                "error": f"unreadable {directory} review artifact",
-                            }
-                        ],
-                    )
-                    self.assertNotIn("private reviewer output", json.dumps(written))
+                driver.reviewer_results(9)
+            self.assertEqual(str(failure.exception), "unreadable findings review artifact")
 
 
 if __name__ == "__main__":
