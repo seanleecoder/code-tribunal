@@ -41,6 +41,7 @@ jobs:
     environment: candidate-canary
     outputs:
       branch: ${{ steps.identity.outputs.branch }}
+      matrix: ${{ steps.identity.outputs.matrix }}
     steps:
       - name: Check out protected orchestration
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,22 +94,18 @@ jobs:
           if-no-files-found: error
 
   campaign:
+    name: ${{ matrix.campaign }} (${{ matrix.platform }})
     needs: verify-candidate
-    if: contains(format(',{0},', inputs.campaigns), ',panel,')
     runs-on: ubuntu-latest
     environment: candidate-canary
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: github
-            token_secret: CANDIDATE_CANARY_GITHUB_TOKEN
-            token_env: GH_TOKEN
-          - platform: gitlab
-            token_secret: CANDIDATE_CANARY_GITLAB_TOKEN
-            token_env: GITLAB_CANARY_TOKEN
+        include: ${{ fromJSON(needs.verify-candidate.outputs.matrix) }}
     env:
-      PYTHONPATH: ai-review/src
+      PYTHONPATH: ai-review/src:scripts
+      PLATFORM: ${{ matrix.platform }}
+      CAMPAIGN: ${{ matrix.campaign }}
     steps:
       - name: Check out protected orchestration
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,238 +122,42 @@ jobs:
           python -m pip install
           --constraint ai-review/images/python-constraints.txt
           jsonschema pyyaml
+      # Each step receives only its own platform's token; the other one is empty.
       - name: Create isolated demo change
         env:
-          CANARY_TOKEN: ${{ secrets[matrix.token_secret] }}
-          PLATFORM: ${{ matrix.platform }}
-          TOKEN_ENV: ${{ matrix.token_env }}
+          GH_TOKEN: ${{ matrix.platform == 'github' && secrets.CANDIDATE_CANARY_GITHUB_TOKEN || '' }}
+          GITLAB_CANARY_TOKEN: ${{ matrix.platform == 'gitlab' && secrets.CANDIDATE_CANARY_GITLAB_TOKEN || '' }}
+          BRANCH: ${{ needs.verify-candidate.outputs.branch }}
+          RUNTIME_SOURCE: ${{ inputs.runtime_source }}
+          BASE_IMAGE: ${{ inputs.base_image }}
+          REVIEWER_IMAGE: ${{ inputs.reviewer_image }}
         run: |
-          state="$RUNNER_TEMP/${PLATFORM}-state.json"
-          token_value="$CANARY_TOKEN"
-          unset CANARY_TOKEN
-          common=(
-            --branch "${{ needs.verify-candidate.outputs.branch }}-${PLATFORM}"
-            --runtime-source "${{ inputs.runtime_source }}"
-            --base-image "${{ inputs.base_image }}"
-            --reviewer-image "${{ inputs.reviewer_image }}"
-            --state "$state"
-          )
-          if [[ "$PLATFORM" == github ]]; then
-            env "$TOKEN_ENV=$token_value" python scripts/canary.py github panel create \
-              "${common[@]}" \
-              --workdir "$RUNNER_TEMP/github"
-          else
-            env "$TOKEN_ENV=$token_value" python scripts/canary.py gitlab panel create \
-              "${common[@]}" \
-              --template ai-review/ci/review.gitlab-ci.yml
-          fi
-      - name: Run and collect review
+          python scripts/canary.py "$PLATFORM" "$CAMPAIGN" create \
+            --workdir "$RUNNER_TEMP/canary" \
+            --branch "$BRANCH-$PLATFORM-$CAMPAIGN" \
+            --runtime-source "$RUNTIME_SOURCE" \
+            --base-image "$BASE_IMAGE" \
+            --reviewer-image "$REVIEWER_IMAGE"
+      - name: Run the campaign steps
         env:
-          CANARY_TOKEN: ${{ secrets[matrix.token_secret] }}
-          PLATFORM: ${{ matrix.platform }}
-          TOKEN_ENV: ${{ matrix.token_env }}
+          GH_TOKEN: ${{ matrix.platform == 'github' && secrets.CANDIDATE_CANARY_GITHUB_TOKEN || '' }}
+          GITLAB_CANARY_TOKEN: ${{ matrix.platform == 'gitlab' && secrets.CANDIDATE_CANARY_GITLAB_TOKEN || '' }}
         run: |
-          token_value="$CANARY_TOKEN"
-          unset CANARY_TOKEN
-          env "$TOKEN_ENV=$token_value" \
-            python scripts/canary.py "$PLATFORM" panel collect \
-              --state "$RUNNER_TEMP/${PLATFORM}-state.json" \
-              --destination "$RUNNER_TEMP/${PLATFORM}-result"
+          python scripts/canary.py "$PLATFORM" "$CAMPAIGN" run \
+            --workdir "$RUNNER_TEMP/canary" \
+            --summary-out "$RUNNER_TEMP/summary.json"
       - name: Clean up demo
-        id: cleanup
         if: always()
         env:
-          CANARY_TOKEN: ${{ secrets[matrix.token_secret] }}
-          PLATFORM: ${{ matrix.platform }}
-          TOKEN_ENV: ${{ matrix.token_env }}
+          GH_TOKEN: ${{ matrix.platform == 'github' && secrets.CANDIDATE_CANARY_GITHUB_TOKEN || '' }}
+          GITLAB_CANARY_TOKEN: ${{ matrix.platform == 'gitlab' && secrets.CANDIDATE_CANARY_GITLAB_TOKEN || '' }}
         run: |
-          token_value="$CANARY_TOKEN"
-          unset CANARY_TOKEN
-          env "$TOKEN_ENV=$token_value" \
-            python scripts/canary.py "$PLATFORM" panel cleanup \
-              --state "$RUNNER_TEMP/${PLATFORM}-state.json"
-      - name: Write redacted success summary
-        id: summary
-        if: success()
-        env:
-          PLATFORM: ${{ matrix.platform }}
-          CLEANUP_OUTCOME: ${{ steps.cleanup.outcome }}
-        run: |
-          python scripts/validate_candidate_canary.py \
-            --platform "$PLATFORM" \
-            --state "$RUNNER_TEMP/${PLATFORM}-state.json" \
-            --inputs "$RUNNER_TEMP/${PLATFORM}-result/inputs" \
-            --output "$RUNNER_TEMP/${PLATFORM}-result/out" \
-            --runtime-source "${{ inputs.runtime_source }}" \
-            --base-image "${{ inputs.base_image }}" \
-            --reviewer-image "${{ inputs.reviewer_image }}" \
-            --cleanup-status "$CLEANUP_OUTCOME" \
-            --summary-out "${PLATFORM}-summary.json"
-      - name: Write redacted incomplete summary
-        if: always() && steps.summary.outcome != 'success'
-        env:
-          PLATFORM: ${{ matrix.platform }}
-          CLEANUP_OUTCOME: ${{ steps.cleanup.outcome }}
-        run: |
-          python scripts/validate_candidate_canary.py \
-            --incomplete \
-            --platform "$PLATFORM" \
-            --state "$RUNNER_TEMP/${PLATFORM}-state.json" \
-            --runtime-source "${{ inputs.runtime_source }}" \
-            --base-image "${{ inputs.base_image }}" \
-            --reviewer-image "${{ inputs.reviewer_image }}" \
-            --cleanup-status "$CLEANUP_OUTCOME" \
-            --summary-out "${PLATFORM}-summary.json"
+          python scripts/canary.py "$PLATFORM" "$CAMPAIGN" cleanup \
+            --workdir "$RUNNER_TEMP/canary"
       - name: Upload redacted summary
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: candidate-canary-${{ matrix.platform }}-summary
-          path: ${{ matrix.platform }}-summary.json
-          if-no-files-found: error
-
-  lifecycle:
-    needs: verify-candidate
-    if: contains(format(',{0},', inputs.campaigns), ',lifecycle,')
-    runs-on: ubuntu-latest
-    environment: candidate-canary
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: github
-            token_secret: CANDIDATE_CANARY_GITHUB_TOKEN
-            token_env: GH_TOKEN
-          - platform: gitlab
-            token_secret: CANDIDATE_CANARY_GITLAB_TOKEN
-            token_env: GITLAB_CANARY_TOKEN
-    env:
-      PYTHONPATH: ai-review/src:scripts
-    steps:
-      - name: Check out protected orchestration
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-          persist-credentials: false
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.15'
-          cache: pip
-      - name: Install validation dependency
-        run: >-
-          python -m pip install
-          --constraint ai-review/images/python-constraints.txt
-          jsonschema pyyaml
-      - name: Create isolated mock lifecycle change
-        env:
-          CANARY_TOKEN: ${{ secrets[matrix.token_secret] }}
-          PLATFORM: ${{ matrix.platform }}
-          TOKEN_ENV: ${{ matrix.token_env }}
-        run: |
-          token_value="$CANARY_TOKEN"
-          unset CANARY_TOKEN
-          common=(
-            --branch "${{ needs.verify-candidate.outputs.branch }}-${PLATFORM}-lifecycle"
-            --state "$RUNNER_TEMP/${PLATFORM}-lifecycle-state.json"
-            --runtime-source "${{ inputs.runtime_source }}"
-            --base-image "${{ inputs.base_image }}"
-            --reviewer-image "${{ inputs.reviewer_image }}"
-          )
-          if [[ "$PLATFORM" == github ]]; then
-            env "$TOKEN_ENV=$token_value" python scripts/canary.py github lifecycle create \
-              "${common[@]}" \
-              --workdir "$RUNNER_TEMP/github-lifecycle"
-          else
-            env "$TOKEN_ENV=$token_value" python scripts/canary.py gitlab lifecycle create \
-              "${common[@]}" \
-              --template ai-review/ci/review.gitlab-ci.yml
-          fi
-      - name: Drive the lifecycle steps
-        env:
-          CANARY_TOKEN: ${{ secrets[matrix.token_secret] }}
-          PLATFORM: ${{ matrix.platform }}
-          TOKEN_ENV: ${{ matrix.token_env }}
-        run: |
-          token_value="$CANARY_TOKEN"
-          unset CANARY_TOKEN
-          extra=()
-          [[ "$PLATFORM" == github ]] && extra=(--workdir "$RUNNER_TEMP/github-lifecycle")
-          env "$TOKEN_ENV=$token_value" python scripts/canary.py "$PLATFORM" lifecycle run \
-            --state "$RUNNER_TEMP/${PLATFORM}-lifecycle-state.json" \
-            --summary-out "${PLATFORM}-lifecycle-summary.json" \
-            "${extra[@]}"
-      - name: Clean up demo
-        if: always()
-        env:
-          CANARY_TOKEN: ${{ secrets[matrix.token_secret] }}
-          PLATFORM: ${{ matrix.platform }}
-          TOKEN_ENV: ${{ matrix.token_env }}
-        run: |
-          token_value="$CANARY_TOKEN"
-          unset CANARY_TOKEN
-          env "$TOKEN_ENV=$token_value" python scripts/canary.py "$PLATFORM" lifecycle cleanup \
-            --state "$RUNNER_TEMP/${PLATFORM}-lifecycle-state.json"
-      - name: Upload redacted lifecycle summary
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: candidate-canary-${{ matrix.platform }}-lifecycle-summary
-          path: ${{ matrix.platform }}-lifecycle-summary.json
-          if-no-files-found: error
-
-  hostile:
-    needs: verify-candidate
-    if: contains(format(',{0},', inputs.campaigns), ',hostile,')
-    runs-on: ubuntu-latest
-    environment: candidate-canary
-    env:
-      PYTHONPATH: ai-review/src:scripts
-    steps:
-      - name: Check out protected orchestration
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-          persist-credentials: false
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.15'
-          cache: pip
-      - name: Install validation dependency
-        run: >-
-          python -m pip install
-          --constraint ai-review/images/python-constraints.txt
-          jsonschema pyyaml
-      - name: Open the unprotected hostile merge request
-        env:
-          GITLAB_CANARY_TOKEN: ${{ secrets.CANDIDATE_CANARY_GITLAB_TOKEN }}
-        run: |
-          python scripts/canary.py gitlab hostile create \
-            --branch "${{ needs.verify-candidate.outputs.branch }}-gitlab-hostile" \
-            --state "$RUNNER_TEMP/gitlab-hostile-state.json" \
-            --runtime-source "${{ inputs.runtime_source }}" \
-            --base-image "${{ inputs.base_image }}" \
-            --reviewer-image "${{ inputs.reviewer_image }}" \
-            --template ai-review/ci/review.gitlab-ci.yml
-      - name: Check the credential boundary
-        env:
-          GITLAB_CANARY_TOKEN: ${{ secrets.CANDIDATE_CANARY_GITLAB_TOKEN }}
-        run: |
-          python scripts/canary.py gitlab hostile run \
-            --state "$RUNNER_TEMP/gitlab-hostile-state.json" \
-            --summary-out gitlab-hostile-summary.json
-      - name: Clean up demo
-        if: always()
-        env:
-          GITLAB_CANARY_TOKEN: ${{ secrets.CANDIDATE_CANARY_GITLAB_TOKEN }}
-        run: |
-          python scripts/canary.py gitlab hostile cleanup \
-            --state "$RUNNER_TEMP/gitlab-hostile-state.json"
-      - name: Upload redacted hostile-MR summary
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: candidate-canary-gitlab-hostile-summary
-          path: gitlab-hostile-summary.json
+          name: candidate-canary-${{ matrix.platform }}-${{ matrix.campaign }}-summary
+          path: ${{ runner.temp }}/summary.json
           if-no-files-found: error

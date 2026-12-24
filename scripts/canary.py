@@ -1,106 +1,92 @@
 #!/usr/bin/env python3
-"""Create, drive, and clean one candidate-canary campaign on one demo platform.
+"""Create, run, or clean up one candidate-canary campaign on one demo platform.
 
-    python scripts/canary.py <platform> <campaign> <action> [options]
-
-The panel is driven by ``collect``, which raises on a failed review run. The
-lifecycle and hostile campaigns are driven by ``run``, which writes a redacted
-step summary and exits 1 when a step fails.
+``run`` writes a redacted step summary and exits 1 when a step fails. ``cleanup``
+is a separate action so that it still runs when the job is cancelled.
 """
 
 from __future__ import annotations
 
 import argparse
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import canary_github
 import canary_gitlab
-from candidate_canary_common import CreateParser, add_campaign_actions, configure_collect
+from candidate_canary_common import Steps, read_state, run_steps
 
-Action = Callable[[argparse.Namespace], Any]
+TIMEOUT_SECONDS = 7200
+REQUIRED_OPTIONS = {
+    "create": ("branch", "runtime_source", "base_image", "reviewer_image"),
+    "run": ("summary_out",),
+    "cleanup": (),
+}
 
 
 @dataclass(frozen=True)
 class Campaign:
-    create: Action
-    cleanup: Action
-    # The panel collects the review run's artifacts; the step campaigns run and
-    # return their exit status.
-    drive: Action
-    drive_name: str = "collect"
-    configure_drive: CreateParser = configure_collect
+    create: Callable[[argparse.Namespace], object]
+    steps: Callable[[dict[str, Any], Path, float], Steps]
+    cleanup: Callable[[dict[str, Any]], None]
 
 
-CREATE_OPTIONS: dict[str, CreateParser] = {
-    "github": canary_github.configure_create,
-    "gitlab": canary_gitlab.configure_create,
+CAMPAIGNS = {
+    ("github", "panel"): Campaign(
+        canary_github.create_panel, canary_github.panel, canary_github.cleanup
+    ),
+    ("github", "lifecycle"): Campaign(
+        canary_github.create_lifecycle, canary_github.lifecycle, canary_github.cleanup
+    ),
+    ("gitlab", "panel"): Campaign(
+        canary_gitlab.create_panel, canary_gitlab.panel, canary_gitlab.cleanup
+    ),
+    ("gitlab", "lifecycle"): Campaign(
+        canary_gitlab.create_lifecycle, canary_gitlab.lifecycle, canary_gitlab.cleanup_lifecycle
+    ),
+    ("gitlab", "hostile"): Campaign(
+        canary_gitlab.create_hostile, canary_gitlab.hostile, canary_gitlab.cleanup
+    ),
 }
-CAMPAIGNS: dict[str, dict[str, Campaign]] = {
-    "github": {
-        "panel": Campaign(
-            canary_github.create_campaign,
-            canary_github.cleanup_campaign,
-            canary_github.collect_campaign,
-        ),
-        "lifecycle": Campaign(
-            canary_github.create_lifecycle,
-            canary_github.cleanup_campaign,
-            canary_github.run_lifecycle,
-            "run",
-            canary_github.configure_run,
-        ),
-    },
-    "gitlab": {
-        "panel": Campaign(
-            canary_gitlab.create_campaign,
-            canary_gitlab.cleanup_campaign,
-            canary_gitlab.collect_campaign,
-        ),
-        "lifecycle": Campaign(
-            canary_gitlab.create_lifecycle,
-            canary_gitlab.cleanup_lifecycle,
-            canary_gitlab.run_lifecycle,
-            "run",
-            canary_gitlab.configure_run,
-        ),
-        "hostile": Campaign(
-            canary_gitlab.create_probe,
-            canary_gitlab.cleanup_campaign,
-            canary_gitlab.run_probe,
-            "run",
-            canary_gitlab.configure_run,
-        ),
-    },
-}
-
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
-    platforms = parser.add_subparsers(dest="platform", required=True)
-    for platform, campaigns in CAMPAIGNS.items():
-        names = platforms.add_parser(platform).add_subparsers(dest="campaign", required=True)
-        for name, campaign in campaigns.items():
-            add_campaign_actions(
-                names.add_parser(name),
-                CREATE_OPTIONS[platform],
-                (campaign.drive_name, campaign.configure_drive),
-            )
-    return parser
 
 
 def cli(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    campaign = CAMPAIGNS[args.platform][args.campaign]
-    actions = {
-        "create": campaign.create,
-        campaign.drive_name: campaign.drive,
-        "cleanup": campaign.cleanup,
-    }
-    status = actions[args.action](args)
-    # Only `run` reports a status: it writes a failed summary and exits 1.
-    return status if args.action == "run" else 0
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("platform")
+    parser.add_argument("campaign")
+    parser.add_argument("action", choices=REQUIRED_OPTIONS)
+    parser.add_argument("--workdir", type=Path, required=True)
+    for option in sorted({name for names in REQUIRED_OPTIONS.values() for name in names}):
+        parser.add_argument(f"--{option.replace('_', '-')}")
+    args = parser.parse_args(argv)
+    campaign = CAMPAIGNS.get((args.platform, args.campaign))
+    if campaign is None:
+        parser.error(f"unknown campaign {args.platform} {args.campaign}")
+    missing = [name for name in REQUIRED_OPTIONS[args.action] if not getattr(args, name)]
+    if missing:
+        parser.error(f"{args.action} needs {', '.join(missing)}")
+
+    if args.action == "create":
+        args.workdir.mkdir(parents=True, exist_ok=True)
+        campaign.create(args)
+        return 0
+    state = read_state(args.workdir)
+    if args.action == "cleanup":
+        # No state means that create failed before it changed the demo.
+        if state is not None:
+            campaign.cleanup(state)
+        return 0
+    if state is None:
+        parser.error("run needs the state that create wrote")
+    return run_steps(
+        campaign.steps(state, args.workdir, time.monotonic() + TIMEOUT_SECONDS),
+        platform=args.platform,
+        campaign=args.campaign,
+        state=state,
+        summary_out=args.summary_out,
+    )
 
 
 if __name__ == "__main__":

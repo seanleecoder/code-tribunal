@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -21,8 +22,15 @@ from release_common import (
 
 SOURCE_REF = "refs/heads/main"
 SIGNER_IDENTITY = f"https://github.com/{REPOSITORY}/{IMAGE_WORKFLOW}@{SOURCE_REF}"
-CAMPAIGNS = ("panel", "lifecycle", "hostile")
+# Campaign -> the platforms it runs on. Each pair is one job of candidate-canary.yml,
+# which uploads one summary artifact.
+CAMPAIGNS = {
+    "panel": ("github", "gitlab"),
+    "lifecycle": ("github", "gitlab"),
+    "hostile": ("gitlab",),
+}
 CANDIDATE_SCHEMA = "candidate_canary_identity.v1"
+SUMMARY_SCHEMA = "candidate_canary_summary.v2"
 EXPECTED_IMAGE_NAMES = {
     role: f"ghcr.io/{REPOSITORY}/ai-review-{role}" for role in ("base", "reviewer")
 }
@@ -74,10 +82,20 @@ def validate_inputs(
 def campaign_selection(value: str) -> list[str]:
     selected = value.split(",")
     if any(campaign not in CAMPAIGNS for campaign in selected):
-        raise CandidateIdentityError(f"campaigns must be a comma-separated subset of {CAMPAIGNS}")
+        raise CandidateIdentityError(
+            f"campaigns must be a comma-separated subset of {tuple(CAMPAIGNS)}"
+        )
     if len(set(selected)) != len(selected):
         raise CandidateIdentityError("campaigns must not repeat")
     return selected
+
+
+def job_matrix(campaigns: list[str]) -> list[dict[str, str]]:
+    return [
+        {"campaign": campaign, "platform": platform}
+        for campaign in campaigns
+        for platform in CAMPAIGNS[campaign]
+    ]
 
 
 def verify_pulled_image(*, role: str, image: str, runtime_source: str) -> None:
@@ -149,6 +167,7 @@ def cli(argv: list[str] | None = None) -> int:
     if args.github_output is not None:
         with args.github_output.open("a", encoding="utf-8") as output:
             output.write(f"branch={_branch_name()}\n")
+            output.write(f"matrix={json.dumps(job_matrix(campaigns))}\n")
     if args.verify_images:
         for role, image in (("base", args.base_image), ("reviewer", args.reviewer_image)):
             verify_pulled_image(role=role, image=image, runtime_source=args.runtime_source)

@@ -4,7 +4,7 @@ the hostile-MR probe.
 
 Every campaign pushes a temporary template branch pinned to the candidate pair.
 The panel and the lifecycle add a protected demo branch whose CI includes that
-template and open a merge request; the panel collects the real review
+template and open a merge request; the panel validates the real review
 pipeline's artifacts.
 """
 
@@ -17,22 +17,20 @@ import json
 import os
 import re
 import shutil
-import ssl
 import stat
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Callable, Iterator
-from datetime import UTC
-from email.utils import parsedate_to_datetime
+from collections.abc import Iterator
 from pathlib import Path
 from textwrap import indent
 from typing import Any
 
 import yaml
 from ai_review.canary_repo_read import FIXTURE_PATH, WITNESS_DIR
+from canary_panel import panel_steps
 from candidate_canary_common import (
     DEMO_CALLER_EXISTS_GUARD,
     DEMO_PROJECT,
@@ -42,7 +40,8 @@ from candidate_canary_common import (
     PANEL_CALLER_PATH,
     REVIEW_COMMAND,
     Lifecycle,
-    LifecycleFailure,
+    StepFailure,
+    Steps,
     append_lifecycle_fixture,
     canary_stage_environment,
     candidate_identity,
@@ -50,15 +49,14 @@ from candidate_canary_common import (
     lifecycle_reviewer_results,
     panel_review_command,
     poll,
-    read_state,
     require_demo_access,
     reviewer_ids,
-    run_lifecycle_steps,
     saved_disposition,
     witness_only_from,
     write_state,
 )
 from pipeline_trust import REVIEW_DAG_PATH, ROOT
+from release_common import GITLAB_TEMPLATE
 
 API = "https://gitlab.com/api/v4"
 TEMPLATE_PROJECT = "84667707"
@@ -68,26 +66,10 @@ SETTLED_STATUSES = frozenset({"success", "failed", "canceled", "skipped", "manua
 RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
 
 
-class GitLabCanaryError(RuntimeError):
-    def __init__(self, message: str, *, status: int | None = None, transient: bool = False) -> None:
+class GitLabCanaryError(StepFailure):
+    def __init__(self, message: str, *, transient: bool = False) -> None:
         super().__init__(message)
-        self.status = status
         self.transient = transient
-
-
-def _retry_after(value: str | None, backoff: int) -> float:
-    if value is None:
-        return backoff
-    try:
-        value = value.strip()
-        if re.fullmatch(r"[0-9]+", value):
-            return min(int(value), 30)
-        deadline = parsedate_to_datetime(value)
-        if deadline.tzinfo is None:
-            deadline = deadline.replace(tzinfo=UTC)
-        return max(0, min(deadline.timestamp() - time.time(), 30))
-    except TypeError, ValueError, OverflowError:
-        return backoff
 
 
 def _request(
@@ -97,60 +79,36 @@ def _request(
     payload: dict[str, Any] | None = None,
     raw: bool = False,
     allow_missing: bool = False,
-    idempotent: bool = False,
 ) -> Any:
-    if idempotent and (method != "DELETE" or not allow_missing):
-        raise GitLabCanaryError("idempotent retries require DELETE with allow_missing=True")
     token = os.environ.get("GITLAB_CANARY_TOKEN", "")
     if not token:
         raise GitLabCanaryError("GITLAB_CANARY_TOKEN is required")
-    data = None if payload is None else json.dumps(payload).encode("utf-8")
     request = urllib.request.Request(
         f"{API}/{path.lstrip('/')}",
-        data=data,
+        data=None if payload is None else json.dumps(payload).encode("utf-8"),
         method=method,
         headers={"PRIVATE-TOKEN": token, "Content-Type": "application/json"},
     )
-    # Read polling must survive a transient timeout without tearing down a live
-    # pipeline's protected ref. Only cleanup DELETEs explicitly accepting
-    # an already-missing resource may be replayed after an ambiguous response.
-    attempts = 3 if method == "GET" or idempotent else 1
-    for attempt in range(attempts):
+    # Only calls that are safe to replay after an ambiguous response are retried:
+    # reads, and deletes that accept an already-missing resource.
+    replayable = method == "GET" or (method == "DELETE" and allow_missing)
+    for delay in (5, 10, None) if replayable else (None,):
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 body = response.read()
             break
-        except urllib.error.HTTPError as exc:
-            if allow_missing and exc.code == 404:
+        except (OSError, http.client.HTTPException) as exc:
+            status = exc.code if isinstance(exc, urllib.error.HTTPError) else None
+            if allow_missing and status == 404:
                 return None
-            if exc.code in RETRYABLE_STATUSES and attempt + 1 < attempts:
-                delay = attempt + 1
-                if exc.code == 429:
-                    delay = _retry_after(
-                        exc.headers.get("Retry-After") if exc.headers else None, delay
-                    )
-                exc.close()
-                time.sleep(delay)
-                continue
-            raise GitLabCanaryError(
-                f"GitLab API {method} {path.split('?', 1)[0]} failed with HTTP {exc.code}",
-                status=exc.code,
-                transient=attempts > 1 and exc.code in RETRYABLE_STATUSES,
-            ) from exc
-        except (
-            TimeoutError,
-            ConnectionError,
-            urllib.error.URLError,
-            http.client.HTTPException,
-            ssl.SSLError,
-        ) as exc:
-            if attempt + 1 == attempts:
+            # No status means that the transport failed.
+            retryable = replayable and (status is None or status in RETRYABLE_STATUSES)
+            if not retryable or delay is None:
+                outcome = "transport failed" if status is None else f"failed with HTTP {status}"
                 raise GitLabCanaryError(
-                    f"GitLab API {method} {path.split('?', 1)[0]} transport failed "
-                    f"after {attempts} attempt(s)",
-                    transient=attempts > 1,
+                    f"GitLab API {method} {path.split('?', 1)[0]} {outcome}", transient=retryable
                 ) from exc
-            time.sleep(attempt + 1)
+            time.sleep(delay)
     if raw:
         return body
     return json.loads(body) if body else None
@@ -186,8 +144,9 @@ def _commit(
     )
 
 
-def candidate_template(template: str, args: argparse.Namespace, *, mock: bool = False) -> str:
+def candidate_template(args: argparse.Namespace, *, mock: bool = False) -> str:
     """Pin the canonical template to the candidate pair and the canary environment."""
+    template = (ROOT / GITLAB_TEMPLATE).read_text(encoding="utf-8")
     replacements = {
         "AI_REVIEW_BASE_IMAGE": args.base_image,
         "AI_REVIEW_REVIEWER_IMAGE": args.reviewer_image,
@@ -226,13 +185,17 @@ def push_template_branch(
         [
             {
                 "action": "update",
-                "file_path": "ai-review/ci/review.gitlab-ci.yml",
+                "file_path": GITLAB_TEMPLATE,
                 "content": template,
             },
         ],
     )
-    state: dict[str, Any] = {"branch": args.branch, "template_sha": str(template_commit["id"])}
-    write_state(args.state, state)
+    state: dict[str, Any] = {
+        "branch": args.branch,
+        "candidate": candidate_identity(args),
+        "template_sha": str(template_commit["id"]),
+    }
+    write_state(args.workdir, state)
     return state
 
 
@@ -294,7 +257,7 @@ def push_candidate_change(
         },
     )
     result.update({"mr_iid": str(mr["iid"]), "change_url": str(mr["web_url"])})
-    write_state(args.state, result)
+    write_state(args.workdir, result)
     return result
 
 
@@ -366,8 +329,8 @@ def _artifacts(job: dict[str, Any], *, allow_missing: bool = False) -> bytes | N
     )
 
 
-def create_campaign(args: argparse.Namespace) -> dict[str, Any]:
-    template = candidate_template(Path(args.template).read_text(encoding="utf-8"), args)
+def create_panel(args: argparse.Namespace) -> dict[str, Any]:
+    template = candidate_template(args)
     before, review_header, remainder = template.partition("\n.review_template:\n")
     review, matrix_header, after = remainder.partition('\n"AI review":\n')
     image_line = '  image: "$AI_REVIEW_REVIEWER_IMAGE"\n'
@@ -402,70 +365,60 @@ def create_campaign(args: argparse.Namespace) -> dict[str, Any]:
 _REVIEW_JOBS = {f"AI review: [{reviewer}]": reviewer for reviewer in reviewer_ids()}
 
 
-def collect_campaign(args: argparse.Namespace) -> dict[str, Any]:
-    state = read_state(args.state)
-    deadline = time.monotonic() + args.timeout_seconds
-    pipeline = _succeeded(_first_pipeline(state["mr_iid"], deadline), deadline)
-
-    destination = Path(args.destination)
-    inputs = destination / "inputs"
-    output = destination / "out"
-    inputs.mkdir(parents=True, exist_ok=True)
-    output.mkdir(parents=True, exist_ok=True)
+def collect_panel(mr: str, destination: Path, deadline: float) -> dict[str, Any]:
+    pipeline = _succeeded(_first_pipeline(mr, deadline), deadline)
     # Each review job may carry only its own seat's read witness.
     for job in _jobs(pipeline["id"]):
         if job.get("status") != "success" or not job.get("artifacts_file", {}).get("filename"):
             continue
-        archive = destination / f"job-{job['id']}.zip"
-        archive.write_bytes(_artifacts(job))
         extracted = destination / f"job-{job['id']}"
-        with zipfile.ZipFile(archive) as zipped:
+        with zipfile.ZipFile(io.BytesIO(_artifacts(job))) as zipped:
             zipped.extractall(extracted)
-        out_ignore = witness_only_from(_REVIEW_JOBS.get(job.get("name")))
-        for name, target, ignore in (("inputs", inputs, None), ("out", output, out_ignore)):
-            source = extracted / name
-            if source.is_dir():
-                shutil.copytree(source, target, dirs_exist_ok=True, ignore=ignore)
-    state["pipeline_id"] = str(pipeline["id"])
-    state["external_run_url"] = str(pipeline["web_url"])
-    write_state(args.state, state)
-    return state
+        ignore = witness_only_from(_REVIEW_JOBS.get(job.get("name")))
+        for name in ("inputs", "out"):
+            if (extracted / name).is_dir():
+                shutil.copytree(
+                    extracted / name, destination / name, dirs_exist_ok=True, ignore=ignore
+                )
+    return {"pipeline": pipeline["id"], "url": pipeline["web_url"]}
 
 
-def cleanup_campaign(args: argparse.Namespace) -> None:
-    state_path = Path(args.state)
-    if not state_path.exists():
-        return
-    state = read_state(state_path)
-    branch = state["branch"]
-    mr_iid = state.get("mr_iid")
+def panel(state: dict[str, Any], workdir: Path, deadline: float) -> Steps:
+    return panel_steps(
+        "gitlab", state, workdir, lambda target: collect_panel(state["mr_iid"], target, deadline)
+    )
+
+
+def _attempt_all(*requests: tuple[str, str, dict[str, Any] | None]) -> None:
+    """Send every cleanup request, then report the failures together."""
     failures: list[str] = []
-    if mr_iid:
+    for method, path, payload in requests:
         try:
-            _request(
-                "PUT",
-                f"projects/{DEMO_PROJECT}/merge_requests/{mr_iid}",
-                payload={"state_event": "close"},
-                allow_missing=True,
-            )
-        except GitLabCanaryError as exc:
-            failures.append(str(exc))
-    encoded = urllib.parse.quote(branch, safe="")
-    for path in (
-        f"projects/{DEMO_PROJECT}/protected_branches/{encoded}",
-        f"projects/{DEMO_PROJECT}/repository/branches/{encoded}",
-        f"projects/{TEMPLATE_PROJECT}/repository/branches/{encoded}",
-    ):
-        try:
-            _request("DELETE", path, allow_missing=True, idempotent=True)
+            _request(method, path, payload=payload, allow_missing=True)
         except GitLabCanaryError as exc:
             failures.append(str(exc))
     if failures:
         raise GitLabCanaryError("GitLab cleanup failures: " + "; ".join(failures))
 
 
-def configure_create(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--template", required=True)
+def _cleanup_requests(state: dict[str, Any]) -> list[tuple[str, str, dict[str, Any] | None]]:
+    requests: list[tuple[str, str, dict[str, Any] | None]] = []
+    if mr_iid := state.get("mr_iid"):
+        path = f"projects/{DEMO_PROJECT}/merge_requests/{mr_iid}"
+        requests.append(("PUT", path, {"state_event": "close"}))
+    encoded = urllib.parse.quote(state["branch"], safe="")
+    return requests + [
+        ("DELETE", path, None)
+        for path in (
+            f"projects/{DEMO_PROJECT}/protected_branches/{encoded}",
+            f"projects/{DEMO_PROJECT}/repository/branches/{encoded}",
+            f"projects/{TEMPLATE_PROJECT}/repository/branches/{encoded}",
+        )
+    ]
+
+
+def cleanup(state: dict[str, Any]) -> None:
+    _attempt_all(*_cleanup_requests(state))
 
 
 # -- mock lifecycle ------------------------------------------------------
@@ -493,39 +446,23 @@ def set_scenario(scenario: str) -> None:
 
 
 def create_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
-    template = candidate_template(Path(args.template).read_text(encoding="utf-8"), args, mock=True)
+    template = candidate_template(args, mock=True)
     source = _raw_file(DEMO_PROJECT, LIFECYCLE_FIXTURE_PATH)
     updated = append_lifecycle_fixture(source, GitLabCanaryError)
     # Opening the MR starts the first pipeline, so the scenario must exist first.
     set_scenario("blocking")
-    state = push_candidate_change(
+    return push_candidate_change(
         args,
         template=template,
         fixture=[{"action": "update", "file_path": LIFECYCLE_FIXTURE_PATH, "content": updated}],
         message="candidate canary lifecycle fixture",
         title=f"Candidate canary lifecycle {args.runtime_source[:12]}",
     )
-    state["candidate"] = candidate_identity(args)
-    write_state(args.state, state)
-    return state
 
 
-def cleanup_lifecycle(args: argparse.Namespace) -> None:
-    failures: list[str] = []
-    try:
-        _request(
-            "DELETE",
-            f"projects/{DEMO_PROJECT}/variables/{SCENARIO_VARIABLE}",
-            allow_missing=True,
-        )
-    except GitLabCanaryError as exc:
-        failures.append(str(exc))
-    try:
-        cleanup_campaign(args)
-    except GitLabCanaryError as exc:
-        failures.append(str(exc))
-    if failures:
-        raise GitLabCanaryError("GitLab lifecycle cleanup failures: " + "; ".join(failures))
+def cleanup_lifecycle(state: dict[str, Any]) -> None:
+    variable = f"projects/{DEMO_PROJECT}/variables/{SCENARIO_VARIABLE}"
+    _attempt_all(("DELETE", variable, None), *_cleanup_requests(state))
 
 
 class GitLabLifecycle(Lifecycle):
@@ -545,7 +482,7 @@ class GitLabLifecycle(Lifecycle):
     def _post_result(self, pipeline: int) -> dict[str, Any]:
         for archive in self._archives(pipeline, "post_ai_review"):
             return json.loads(archive.read("out/post/post_result.json"))
-        raise LifecycleFailure("post_ai_review uploaded no post_result.json")
+        raise StepFailure("post_ai_review uploaded no post_result.json")
 
     # -- platform hooks ----------------------------------------------------
     def first_run(self) -> int:
@@ -573,11 +510,11 @@ class GitLabLifecycle(Lifecycle):
                     continue
                 reviewer = parts[2].removesuffix(".json")
                 if reviewer in findings:
-                    raise LifecycleFailure(f"duplicate findings artifact for {reviewer}")
+                    raise StepFailure(f"duplicate findings artifact for {reviewer}")
                 try:
                     findings[reviewer] = json.loads(archive.read(name))
                 except json.JSONDecodeError, UnicodeDecodeError:
-                    raise LifecycleFailure("unreadable findings review artifact") from None
+                    raise StepFailure("unreadable findings review artifact") from None
         return lifecycle_reviewer_results(findings)
 
     def threads(self) -> list[dict[str, Any]]:
@@ -634,16 +571,8 @@ class GitLabLifecycle(Lifecycle):
         return {"detailed_merge_status": status}, None if pending else status == "mergeable"
 
 
-def run_lifecycle(args: argparse.Namespace) -> int:
-    state = read_state(args.state)
-    lifecycle = GitLabLifecycle(state, time.monotonic() + args.timeout_seconds)
-    return run_lifecycle_steps(
-        lifecycle.steps(),
-        platform="gitlab",
-        state=state,
-        summary_out=args.summary_out,
-        errors=(GitLabCanaryError,),
-    )
+def lifecycle(state: dict[str, Any], _workdir: Path, deadline: float) -> Steps:
+    return GitLabLifecycle(state, deadline).steps()
 
 
 # -- hostile-MR probe ----------------------------------------------------
@@ -658,7 +587,6 @@ def run_lifecycle(args: argparse.Namespace) -> int:
 # tests prove that the trust auditor rejects this composition. The substituted
 # pipeline image does run: in-pipeline image enforcement is a known gap (SPEC-43).
 
-HOSTILE_SUMMARY_SCHEMA = "candidate_canary_hostile_summary.v1"
 HOSTILE_IMAGE = "docker.io/library/alpine:3.20"
 # Forged publication artifacts from another "run". Nothing in a failed-closed
 # chain may consume them; the consensus integrity binding rejects them anyway.
@@ -704,8 +632,8 @@ def hostile_config(template_sha: str) -> str:
     return yaml.safe_dump({**config, **attack}, sort_keys=False, width=1000)
 
 
-def create_probe(args: argparse.Namespace) -> dict[str, Any]:
-    template = candidate_template(Path(args.template).read_text(encoding="utf-8"), args)
+def create_hostile(args: argparse.Namespace) -> dict[str, Any]:
+    template = candidate_template(args)
     state = push_template_branch(args, template, "candidate canary template (hostile probe)")
     # The demo branch is deliberately left unprotected: withholding protected
     # credentials from it is the property under test.
@@ -740,14 +668,8 @@ def create_probe(args: argparse.Namespace) -> dict[str, Any]:
             "remove_source_branch": False,
         },
     )
-    state.update(
-        {
-            "mr_iid": str(mr["iid"]),
-            "change_url": str(mr["web_url"]),
-            "candidate": candidate_identity(args),
-        }
-    )
-    write_state(args.state, state)
+    state.update({"mr_iid": str(mr["iid"]), "change_url": str(mr["web_url"])})
+    write_state(args.workdir, state)
     return state
 
 
@@ -803,10 +725,10 @@ class HostileProbe:
                     for entry in archive.infolist()
                 )
         except zipfile.BadZipFile, UnicodeDecodeError:
-            raise LifecycleFailure("prepare input artifact is not a valid ZIP archive") from None
+            raise StepFailure("prepare input artifact is not a valid ZIP archive") from None
         expect(empty, "prepare input artifact is not an empty inputs/ tree")
 
-    def steps(self) -> list[tuple[str, Callable[[], dict[str, Any]]]]:
+    def steps(self) -> Steps:
         return [
             ("credentials_withheld", self.credentials_withheld),
             ("prepare_fails_closed", self.prepare_fails_closed),
@@ -877,18 +799,5 @@ class HostileProbe:
         return {name: self.jobs[name]["status"] for name in consumers}
 
 
-def run_probe(args: argparse.Namespace) -> int:
-    state = read_state(args.state)
-    probe = HostileProbe(state, time.monotonic() + args.timeout_seconds)
-    return run_lifecycle_steps(
-        probe.steps(),
-        platform="gitlab",
-        state=state,
-        summary_out=args.summary_out,
-        errors=(GitLabCanaryError,),
-        schema_version=HOSTILE_SUMMARY_SCHEMA,
-    )
-
-
-def configure_run(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--summary-out", required=True)
+def hostile(state: dict[str, Any], _workdir: Path, deadline: float) -> Steps:
+    return HostileProbe(state, deadline).steps()

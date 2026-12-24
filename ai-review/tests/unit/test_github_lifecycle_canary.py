@@ -145,7 +145,7 @@ class CreateStepTests(unittest.TestCase):
             for bad in (success, skipped | {"reviewer": "codex"}):
                 with self.subTest(reviewer=reviewer, bad=bad["adapter_status"]):
                     path.write_text(json.dumps(bad), encoding="utf-8")
-                    with self.assertRaises(lifecycle.LifecycleFailure):
+                    with self.assertRaises(lifecycle.StepFailure):
                         self.driver.step_create()
 
     def test_failed_or_skipped_empty_batch_never_certifies_coverage(self) -> None:
@@ -157,7 +157,7 @@ class CreateStepTests(unittest.TestCase):
                     raw_finding_count=0,
                     findings=[],
                 )
-                with self.assertRaises(lifecycle.LifecycleFailure):
+                with self.assertRaises(lifecycle.StepFailure):
                     self.driver.step_create()
 
     def test_empty_success_or_inconsistent_counts_fail(self) -> None:
@@ -172,7 +172,7 @@ class CreateStepTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 path.write_text(original, encoding="utf-8")
                 self._change("findings", **changes)
-                with self.assertRaises(lifecycle.LifecycleFailure):
+                with self.assertRaises(lifecycle.StepFailure):
                     self.driver.step_create()
 
     def test_missing_or_extra_artifacts_fail(self) -> None:
@@ -181,13 +181,13 @@ class CreateStepTests(unittest.TestCase):
             original = path.read_text(encoding="utf-8")
             with self.subTest(directory=directory, fault="missing"):
                 path.unlink()
-                with self.assertRaises(lifecycle.LifecycleFailure):
+                with self.assertRaises(lifecycle.StepFailure):
                     self.driver.step_create()
                 path.write_text(original, encoding="utf-8")
             with self.subTest(directory=directory, fault="duplicate"):
                 extra = path.with_name("duplicate.json")
                 shutil.copyfile(path, extra)
-                with self.assertRaises(lifecycle.LifecycleFailure):
+                with self.assertRaises(lifecycle.StepFailure):
                     self.driver.step_create()
                 extra.unlink()
 
@@ -200,30 +200,17 @@ class CreateStepTests(unittest.TestCase):
             original = path.read_text(encoding="utf-8")
             with self.subTest(directory=directory, changes=changes):
                 self._change(directory, **changes)
-                with self.assertRaises(lifecycle.LifecycleFailure):
+                with self.assertRaises(lifecycle.StepFailure):
                     self.driver.step_create()
                 path.write_text(original, encoding="utf-8")
 
-    def test_malformed_artifacts_produce_a_redacted_failed_summary(self) -> None:
+    def test_malformed_artifacts_fail_without_quoting_them(self) -> None:
         for content in ('{"secret":', '{"secret":"private reviewer output"}'):
             with self.subTest(content=content):
                 self._path("findings").write_text(content, encoding="utf-8")
-                state = Path(self.tmp) / "state.json"
-                state.write_text('{"branch":"candidate","pr_number":"7"}', encoding="utf-8")
-                summary = Path(self.tmp) / "summary.json"
-                args = argparse.Namespace(
-                    state=state,
-                    workdir=self.tmp,
-                    timeout_seconds=60,
-                    summary_out=summary,
-                )
-                with mock.patch.object(lifecycle, "GitHubLifecycle", return_value=self.driver):
-                    self.assertEqual(lifecycle.run_lifecycle(args), 1)
-                written = json.loads(summary.read_text(encoding="utf-8"))
-                self.assertFalse(written["passed"])
-                self.assertEqual(len(written["steps"]), 1)
-                self.assertEqual(written["steps"][0]["name"], "create")
-                self.assertNotIn("private reviewer output", written["steps"][0]["error"])
+                with self.assertRaises(lifecycle.StepFailure) as failure:
+                    self.driver.step_create()
+                self.assertNotIn("private reviewer output", str(failure.exception))
 
 
 class WontfixStepTests(unittest.TestCase):
@@ -282,7 +269,7 @@ class WontfixStepTests(unittest.TestCase):
 
     def test_resolved_thread_cannot_hide_a_missing_disposition(self) -> None:
         self.json.side_effect = [[[_state_note(status="resolved", human_disposition=None)]]]
-        with self.assertRaises(lifecycle.LifecycleFailure):
+        with self.assertRaises(lifecycle.StepFailure):
             self.driver.step_wontfix()
 
     def test_lost_or_changed_record_on_rerun_fails(self) -> None:
@@ -296,7 +283,7 @@ class WontfixStepTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.json.side_effect = [self.pages, [[_state_note(**changes)]]]
                 self._rerun(self.persisted)
-                with self.assertRaises(lifecycle.LifecycleFailure):
+                with self.assertRaises(lifecycle.StepFailure):
                     self.driver.step_wontfix()
 
     def test_persistence_rerun_must_skip_the_unchanged_finding_without_warnings(self) -> None:
@@ -310,7 +297,7 @@ class WontfixStepTests(unittest.TestCase):
             with self.subTest(field=field):
                 self.json.side_effect = [self.pages, self.pages]
                 self._rerun(self.persisted | {field: value})
-                with self.assertRaises(lifecycle.LifecycleFailure):
+                with self.assertRaises(lifecycle.StepFailure):
                     self.driver.step_wontfix()
 
     def test_missing_corrupt_or_ambiguous_state_fails(self) -> None:
@@ -320,7 +307,7 @@ class WontfixStepTests(unittest.TestCase):
             with self.subTest(pages=pages):
                 self.json.side_effect = [pages]
                 self._rerun(self.persisted)
-                with self.assertRaises(lifecycle.LifecycleFailure):
+                with self.assertRaises(lifecycle.StepFailure):
                     self.driver.step_wontfix()
 
 
@@ -372,7 +359,7 @@ class MergePolicyStepTests(unittest.TestCase):
                     "_json",
                     return_value={"mergeable": mergeable, "mergeStateStatus": policy},
                 ) as query,
-                self.assertRaisesRegex(lifecycle.LifecycleFailure, f"{mergeable} / {policy}"),
+                self.assertRaisesRegex(lifecycle.StepFailure, f"{mergeable} / {policy}"),
             ):
                 self.driver.step_blocker_does_not_block()
             self.assertEqual(query.call_count, 12)
@@ -397,12 +384,11 @@ class MockWorkflowTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             args = argparse.Namespace(
-                workdir=tmp,
+                workdir=Path(tmp),
                 branch="candidate-lifecycle",
                 base_image=BASE,
                 reviewer_image=REVIEWER,
                 runtime_source="a" * 40,
-                state=str(Path(tmp) / "state.json"),
             )
             with mock.patch.object(lifecycle, "_run", side_effect=run):
                 lifecycle.create_lifecycle(args)
@@ -481,7 +467,7 @@ class LifecycleStepTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(lifecycle, "_run", side_effect=run),
-            mock.patch.object(lifecycle.time, "sleep"),
+            mock.patch("time.sleep"),
         ):
             self.assertEqual(_lifecycle(tmp).rerun("blocking"), 2)
 
@@ -504,46 +490,9 @@ class LifecycleStepTests(unittest.TestCase):
                         },
                     ),
                 ),
-                self.assertRaisesRegex(lifecycle.LifecycleFailure, "resolve token"),
+                self.assertRaisesRegex(lifecycle.StepFailure, "resolve token"),
             ):
                 driver.step_wontfix()
-
-    def test_summary_stops_at_the_first_failed_step(self) -> None:
-        calls: list[str] = []
-
-        def ok() -> dict[str, object]:
-            calls.append("ok")
-            return {"run_id": 1}
-
-        def bad() -> dict[str, object]:
-            calls.append("bad")
-            raise lifecycle.LifecycleFailure("post status 'failed', expected 'success'")
-
-        def never() -> dict[str, object]:
-            calls.append("never")
-            return {}
-
-        with tempfile.TemporaryDirectory() as tmp:
-            state = Path(tmp) / "state.json"
-            state.write_text(json.dumps({"branch": "b", "pr_number": "7"}), encoding="utf-8")
-            summary = Path(tmp) / "summary.json"
-            args = argparse.Namespace(
-                state=str(state),
-                workdir=tmp,
-                timeout_seconds=60,
-                summary_out=str(summary),
-            )
-            with mock.patch.object(
-                lifecycle.GitHubLifecycle,
-                "steps",
-                lambda self: (("create", ok), ("changed_body", bad), ("reopen", never)),
-            ):
-                self.assertEqual(lifecycle.run_lifecycle(args), 1)
-            written = json.loads(summary.read_text(encoding="utf-8"))
-        self.assertEqual(calls, ["ok", "bad"])
-        self.assertFalse(written["passed"])
-        self.assertEqual([s["name"] for s in written["steps"]], ["create", "changed_body"])
-        self.assertEqual(written["schema_version"], "candidate_canary_lifecycle_summary.v1")
 
     def test_the_shared_steps_run_in_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

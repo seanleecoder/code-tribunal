@@ -2,12 +2,11 @@
 """GitHub candidate-canary campaigns: the scoped panel and the mock lifecycle.
 
 Each campaign pushes a caller and the reusable workflow, pinned to the candidate
-images, to a temporary demo branch and opens a pull request. The panel collects
+images, to a temporary demo branch and opens a pull request. The panel validates
 the real review run's artifacts. The zero-token mock lifecycle (Chain B) bakes
 mock mode and a ``mock_scenario`` input into both workflows, so every step re-runs the
-same head without a commit. It then walks the shared lifecycle steps
-against the real GitHub posting, state, and command APIs, and writes a redacted
-step summary. The mock emits no model content.
+same head without a commit. It then walks the shared lifecycle steps against the real
+GitHub posting, state, and command APIs. The mock emits no model content.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ import json
 import re
 import shutil
 import subprocess
-import time
 from collections.abc import Callable
 from pathlib import Path
 from textwrap import indent
@@ -25,6 +23,7 @@ from typing import Any
 
 from ai_review.canary_repo_read import FIXTURE_PATH
 from ai_review.schema import load_json_file
+from canary_panel import panel_steps
 from candidate_canary_common import (
     DEMO_CALLER_EXISTS_GUARD,
     DEMO_REPOSITORY,
@@ -33,17 +32,16 @@ from candidate_canary_common import (
     PANEL_CALLER_PATH,
     REVIEW_COMMAND,
     Lifecycle,
-    LifecycleFailure,
+    StepFailure,
+    Steps,
     append_lifecycle_fixture,
     candidate_identity,
     effort_variables,
     lifecycle_reviewer_results,
     panel_review_command,
     poll,
-    read_state,
     require_demo_access,
     reviewer_ids,
-    run_lifecycle_steps,
     saved_disposition,
     witness_only_from,
     write_state,
@@ -62,7 +60,7 @@ GH_CREDENTIAL_HELPER = (
 )
 
 
-class GitHubCanaryError(RuntimeError):
+class GitHubCanaryError(StepFailure):
     pass
 
 
@@ -133,9 +131,7 @@ def push_candidate_branch(
     title: str,
 ) -> dict[str, Any]:
     """Push the candidate reusable workflow, its caller and fixture, then open its PR."""
-    root = Path(args.workdir)
-    demo = root / "demo"
-    root.mkdir(parents=True, exist_ok=True)
+    demo = args.workdir / "demo"
     _run("gh", "repo", "clone", DEMO_REPOSITORY, str(demo), "--", "--depth=1")
     _run("git", "switch", "-c", args.branch, cwd=demo)
     (demo / GITHUB_CALLER).write_text(caller, encoding="utf-8")
@@ -146,8 +142,8 @@ def push_candidate_branch(
     _run("git", "add", *paths, cwd=demo)
     _run("git", "commit", "-m", message, cwd=demo)
     _run("git", *GH_CREDENTIAL_HELPER, "push", "origin", f"HEAD:{args.branch}", cwd=demo)
-    state: dict[str, Any] = {"branch": args.branch}
-    write_state(args.state, state)
+    state: dict[str, Any] = {"branch": args.branch, "candidate": candidate_identity(args)}
+    write_state(args.workdir, state)
     _run(
         "gh",
         "pr",
@@ -176,7 +172,7 @@ def push_candidate_branch(
         )
     )
     state.update({"pr_number": str(pr["number"]), "change_url": pr["url"]})
-    write_state(args.state, state)
+    write_state(args.workdir, state)
     return state
 
 
@@ -190,7 +186,7 @@ def candidate_files(args: argparse.Namespace) -> tuple[str, str]:
     return workflow, (ROOT / GITHUB_CALLER).read_text(encoding="utf-8")
 
 
-def create_campaign(args: argparse.Namespace) -> dict[str, Any]:
+def create_panel(args: argparse.Namespace) -> dict[str, Any]:
     workflow, caller = candidate_files(args)
     review_line = f"        run: {REVIEW_COMMAND}\n"
     if workflow.count(review_line) != 1:
@@ -286,68 +282,43 @@ def await_success(run_id: int | str, deadline: float) -> dict[str, Any]:
     return run
 
 
-def collect_campaign(args: argparse.Namespace) -> dict[str, Any]:
-    state = read_state(args.state)
-    deadline = time.monotonic() + args.timeout_seconds
-    run_id = await_new_run(state["branch"], "pull_request", deadline)
+def collect_panel(branch: str, destination: Path, deadline: float) -> dict[str, Any]:
+    run_id = await_new_run(branch, "pull_request", deadline)
     run = await_success(run_id, deadline)
-
-    destination = Path(args.destination)
     artifacts = download_run(run_id, destination / "artifacts")
-    inputs = destination / "inputs"
     output = destination / "out"
-    shutil.copytree(artifacts / "ai-review-inputs", inputs, dirs_exist_ok=True)
+    shutil.copytree(artifacts / "ai-review-inputs", destination / "inputs")
     # Each review artifact may carry only its own seat's read witness.
     for reviewer in reviewer_ids():
-        shutil.copytree(
-            artifacts / f"ai-review-review-{reviewer}",
-            output,
-            dirs_exist_ok=True,
-            ignore=witness_only_from(reviewer),
-        )
-        shutil.copytree(
-            artifacts / f"ai-review-critique-{reviewer}",
-            output,
-            dirs_exist_ok=True,
-            ignore=witness_only_from(None),
-        )
-    shutil.copytree(artifacts / "ai-review-consensus", output / "consensus", dirs_exist_ok=True)
-    shutil.copytree(artifacts / "ai-review-post", output / "post", dirs_exist_ok=True)
-    state.update({"run_id": str(run_id), "external_run_url": run["url"]})
-    write_state(args.state, state)
-    return state
+        for stage, witness in (("review", reviewer), ("critique", None)):
+            shutil.copytree(
+                artifacts / f"ai-review-{stage}-{reviewer}",
+                output,
+                dirs_exist_ok=True,
+                ignore=witness_only_from(witness),
+            )
+    for stage in ("consensus", "post"):
+        shutil.copytree(artifacts / f"ai-review-{stage}", output / stage, dirs_exist_ok=True)
+    return {"run_id": run_id, "url": run["url"]}
 
 
-def cleanup_campaign(args: argparse.Namespace) -> None:
-    state_path = Path(args.state)
-    if not state_path.exists():
+def panel(state: dict[str, Any], workdir: Path, deadline: float) -> Steps:
+    return panel_steps(
+        "github", state, workdir, lambda target: collect_panel(state["branch"], target, deadline)
+    )
+
+
+def cleanup(state: dict[str, Any]) -> None:
+    if pr_number := state.get("pr_number"):
+        _run("gh", "pr", "close", pr_number, "--repo", DEMO_REPOSITORY, "--delete-branch")
         return
-    state = read_state(state_path)
-    pr_number = state.get("pr_number")
-    if pr_number:
-        _run(
-            "gh",
-            "pr",
-            "close",
-            str(pr_number),
-            "--repo",
-            DEMO_REPOSITORY,
-            "--delete-branch",
-        )
-        return
-    branch = state.get("branch")
-    if branch:
-        _run(
-            "gh",
-            "api",
-            "--method",
-            "DELETE",
-            f"repos/{DEMO_REPOSITORY}/git/refs/heads/{branch}",
-        )
-
-
-def configure_create(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--workdir", required=True)
+    _run(
+        "gh",
+        "api",
+        "--method",
+        "DELETE",
+        f"repos/{DEMO_REPOSITORY}/git/refs/heads/{state['branch']}",
+    )
 
 
 # -- mock lifecycle ------------------------------------------------------
@@ -409,7 +380,7 @@ def create_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         fixture.write_text(append_lifecycle_fixture(source, GitHubCanaryError), encoding="utf-8")
         return [LIFECYCLE_FIXTURE_PATH]
 
-    state = push_candidate_branch(
+    return push_candidate_branch(
         args,
         caller=mock_caller(caller),
         workflow=mock_workflow(workflow),
@@ -417,9 +388,6 @@ def create_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
         message="candidate canary lifecycle fixture",
         title=f"Candidate canary lifecycle {args.runtime_source[:12]}",
     )
-    state["candidate"] = candidate_identity(args)
-    write_state(args.state, state)
-    return state
 
 
 class GitHubLifecycle(Lifecycle):
@@ -470,11 +438,11 @@ class GitHubLifecycle(Lifecycle):
             try:
                 artifact = load_json_file(path)
             except OSError, ValueError:
-                raise LifecycleFailure(f"unreadable review artifact {path.name}") from None
+                raise StepFailure(f"unreadable review artifact {path.name}") from None
             if path.parent.parent.name != f"ai-review-review-{path.stem}":
-                raise LifecycleFailure(f"{path.name} is in the wrong artifact")
+                raise StepFailure(f"{path.name} is in the wrong artifact")
             if path.stem in findings:
-                raise LifecycleFailure(f"duplicate findings artifact for {path.stem}")
+                raise StepFailure(f"duplicate findings artifact for {path.stem}")
             findings[path.stem] = artifact
         return lifecycle_reviewer_results(findings)
 
@@ -512,7 +480,7 @@ class GitHubLifecycle(Lifecycle):
             roots = node["comments"]["nodes"]
             if roots and roots[0]["databaseId"] == self.root["id"]:
                 return bool(node["isResolved"])
-        raise LifecycleFailure("the finding thread is missing")
+        raise StepFailure("the finding thread is missing")
 
     def reply(self, text: str) -> None:
         _run(
@@ -569,18 +537,5 @@ class GitHubLifecycle(Lifecycle):
         return observed, True if clean else None
 
 
-def run_lifecycle(args: argparse.Namespace) -> int:
-    state = read_state(args.state)
-    lifecycle = GitHubLifecycle(state, Path(args.workdir), time.monotonic() + args.timeout_seconds)
-    return run_lifecycle_steps(
-        lifecycle.steps(),
-        platform="github",
-        state=state,
-        summary_out=args.summary_out,
-        errors=(GitHubCanaryError,),
-    )
-
-
-def configure_run(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--workdir", required=True)
-    parser.add_argument("--summary-out", required=True)
+def lifecycle(state: dict[str, Any], workdir: Path, deadline: float) -> Steps:
+    return GitHubLifecycle(state, workdir, deadline).steps()

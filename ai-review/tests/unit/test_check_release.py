@@ -258,31 +258,28 @@ class FakeCanary:
                 "campaigns": list(campaigns),
             }
         }
-        for campaign, artifacts in tool.CAMPAIGN_SUMMARIES.items():
-            if campaign not in campaigns:
-                continue
-            for artifact in artifacts.values():
-                if campaign == "panel":
-                    summary = {
-                        "candidate": candidate,
-                        "cleanup": "success",
-                        "consensus": {"panel_status": "full"},
-                        "posting": {"status": "success", "posted_thread_count": 3},
-                        "seats": {
-                            seat: {"review": {"repository_read": True}}
-                            for seat in ("claude", "codex", "opencode")
-                        },
-                    }
-                else:
-                    summary = {
-                        "candidate": candidate,
-                        "passed": True,
-                        "steps": [
-                            {"name": "create", "passed": True},
-                            {"name": "reopen", "passed": True},
-                        ],
-                    }
-                self.artifacts[artifact] = summary
+        for job in tool.job_matrix(list(campaigns)):
+            steps = [{"name": "create", "passed": True}, {"name": "reopen", "passed": True}]
+            if job["campaign"] == "panel":
+                observed = {
+                    "panel_status": "full",
+                    "posted_thread_count": 3,
+                    "seats": {
+                        seat: {"review": {"repository_read": True}}
+                        for seat in ("claude", "codex", "opencode")
+                    },
+                }
+                steps = [
+                    {"name": "review_run", "passed": True},
+                    {"name": "panel", "passed": True, "observed": observed},
+                ]
+            self.artifacts[tool.SUMMARY_ARTIFACT.format(**job)] = {
+                "schema_version": tool.SUMMARY_SCHEMA,
+                **job,
+                "candidate": candidate,
+                "passed": True,
+                "steps": steps,
+            }
 
     def __call__(self, *args: str) -> str:
         if args[:2] == ("run", "view"):
@@ -323,9 +320,9 @@ class CanaryVerificationTests(unittest.TestCase):
             run.verdicts,
             (
                 "panel / github: full panel, 3 threads posted, "
-                "repository reads verified for claude, codex, opencode, cleanup succeeded",
+                "repository reads verified for claude, codex, opencode",
                 "panel / gitlab: full panel, 3 threads posted, "
-                "repository reads verified for claude, codex, opencode, cleanup succeeded",
+                "repository reads verified for claude, codex, opencode",
                 "lifecycle / github: 2/2 steps passed",
                 "lifecycle / gitlab: 2/2 steps passed",
                 "hostile / gitlab: 2/2 steps passed",
@@ -333,11 +330,13 @@ class CanaryVerificationTests(unittest.TestCase):
         )
 
     def test_panel_summaries_must_record_every_witnessed_repository_read(self) -> None:
-        artifact = tool.CAMPAIGN_SUMMARIES["panel"]["gitlab"]
+        def observed(canary: FakeCanary) -> dict:
+            return canary.artifacts["candidate-canary-gitlab-panel-summary"]["steps"][1]["observed"]
+
         for seat in ("claude", "codex", "opencode"):
             for review in (None, {}, *({"repository_read": v} for v in (False, "true", 1))):
                 canary = FakeCanary(self.pins)
-                seats = canary.artifacts[artifact]["seats"]
+                seats = observed(canary)["seats"]
                 if review is None:
                     del seats[seat]
                 else:
@@ -351,7 +350,7 @@ class CanaryVerificationTests(unittest.TestCase):
                 ):
                     self._verify(canary)
         canary = FakeCanary(self.pins)
-        del canary.artifacts[artifact]["seats"]
+        del observed(canary)["seats"]
         with self.assertRaisesRegex(tool.ReleaseValidationError, "did not record claude"):
             self._verify(canary)
 
@@ -403,45 +402,38 @@ class CanaryVerificationTests(unittest.TestCase):
             self._verify(canary)
 
     def test_every_selected_campaign_must_upload_a_passing_summary(self) -> None:
-        canary = FakeCanary(self.pins)
-        canary.artifacts["candidate-canary-github-summary"]["cleanup"] = "failure"
-        with self.assertRaisesRegex(tool.ReleaseValidationError, "cleanup"):
-            self._verify(canary)
-        canary = FakeCanary(self.pins)
-        canary.artifacts["candidate-canary-gitlab-hostile-summary"]["passed"] = False
-        with self.assertRaisesRegex(tool.ReleaseValidationError, "did not pass"):
-            self._verify(canary)
+        for campaign in ("panel", "lifecycle", "hostile"):
+            for changes, message in (
+                ({"passed": False}, "did not pass"),
+                ({"steps": []}, "did not pass"),
+                ({"campaign": "other"}, "is not a candidate_canary_summary.v2"),
+                ({"platform": "github" if campaign != "hostile" else "other"}, "is not a"),
+                ({"schema_version": "candidate_canary_summary.v1"}, "is not a"),
+            ):
+                canary = FakeCanary(self.pins)
+                canary.artifacts[f"candidate-canary-gitlab-{campaign}-summary"].update(changes)
+                with (
+                    self.subTest(campaign=campaign, changes=changes),
+                    self.assertRaisesRegex(tool.ReleaseValidationError, message),
+                ):
+                    self._verify(canary)
         canary = FakeCanary(self.pins)
         del canary.artifacts["candidate-canary-github-lifecycle-summary"]
         with self.assertRaisesRegex(tool.ReleaseValidationError, "no artifact"):
             self._verify(canary)
 
-    def test_the_summary_table_matches_the_canary_campaigns_and_uploads(self) -> None:
-        identity = load_repository_script(
-            "validate_candidate_identity", REPO / "scripts/validate_candidate_identity.py"
-        )
-        self.assertEqual(tuple(tool.CAMPAIGN_SUMMARIES), identity.CAMPAIGNS)
+    def test_the_workflow_uploads_the_artifacts_the_check_reads(self) -> None:
         workflow = yaml.load(CANARY_WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-        uploads = set()
-        for job in workflow["jobs"].values():
-            platforms = job.get("strategy", {}).get("matrix", {}).get("include", [{}])
-            for step in job["steps"]:
-                if step.get("uses", "").startswith("actions/upload-artifact@"):
-                    uploads |= {
-                        step["with"]["name"].replace(
-                            "${{ matrix.platform }}", platform.get("platform", "")
-                        )
-                        for platform in platforms
-                    }
-        self.assertEqual(
-            uploads,
-            {tool.IDENTITY_ARTIFACT}
-            | {
-                artifact
-                for artifacts in tool.CAMPAIGN_SUMMARIES.values()
-                for artifact in artifacts.values()
-            },
+        uploads = [
+            step["with"]["name"]
+            for job in workflow["jobs"].values()
+            for step in job["steps"]
+            if step.get("uses", "").startswith("actions/upload-artifact@")
+        ]
+        summary = tool.SUMMARY_ARTIFACT.format(
+            platform="${{ matrix.platform }}", campaign="${{ matrix.campaign }}"
         )
+        self.assertEqual(uploads, [tool.IDENTITY_ARTIFACT, summary])
 
 
 class ReleaseBodyTests(unittest.TestCase):

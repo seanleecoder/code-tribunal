@@ -80,8 +80,11 @@ consumers must provide `OPENROUTER_API_KEY` to their trusted review templates.
 Their `AI_REVIEW_REVIEWERS` must not name a paused seat, currently `cursor`:
 prepare rejects it. `make demo-preflight` checks both.
 
-One dispatch runs exactly one GitHub and one GitLab campaign, and each campaign
-executes the review panel once. On GitHub that is the run its pull request
+Each selected campaign runs as one job per platform: create the demo change, run
+the campaign's steps, clean up, and upload
+`candidate-canary-<platform>-<campaign>-summary`. A failed cleanup fails the job.
+
+The panel campaign executes the review panel once on each platform. On GitHub that is the run its pull request
 starts; the canary's reusable-workflow copy ignores the demo's `AI_REVIEW_MANUAL`. Each
 campaign enables
 every seat that is not paused (Claude, Codex, and OpenCode) with shipped default
@@ -111,7 +114,6 @@ The `campaigns` input selects what runs. It defaults to `panel,lifecycle,hostile
   - On GitLab the temporary template branch runs every seat in mock mode. The
     scenario is a temporary `AI_REVIEW_MOCK_SCENARIO` project variable on the demo,
     deleted at cleanup (so the canary's GitLab token needs Maintainer access).
-  - It uploads `candidate-canary-<platform>-lifecycle-summary`.
 
 - `hostile`: a zero-token GitLab hostile-MR probe.
   - It opens a merge request from an **unprotected** demo branch whose
@@ -125,7 +127,6 @@ The `campaigns` input selects what runs. It defaults to `panel,lifecycle,hostile
   - The image substitution itself is not asserted, because
     no in-pipeline check can stop a hostile author of the consumer CI file
     (see the [security model](docs/SECURITY_MODEL.md)).
-  - It uploads `candidate-canary-gitlab-hostile-summary`.
 
 Dispatch `campaigns=lifecycle,hostile` to validate posting, state, and the
 credential boundary without spending tokens.
