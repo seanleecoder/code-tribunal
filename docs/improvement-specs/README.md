@@ -18,12 +18,14 @@ sequence.
 
 ## Open specifications
 
-- [Simplification plan](simplification-plan.md): approved, deferred and rejected
-  options with their status, and how to continue.
+None.
 
 ## Open follow-ups
 
-None.
+- Renovate's first grouped pull request is due early on Monday 2026-12-28 (UTC).
+  Confirm that it groups updates as [intended](#simplification-decisions-2026-12).
+- Before the 5.0.0 canary, remove the Cursor settings from both demo projects; see
+  [consumer projects](../evidence/CONSUMER-PROJECTS.md).
 
 ## Simplification work
 
@@ -31,6 +33,10 @@ The [simplification audit](simplification-audit/README.md) lists the items that
 remain open: S08 (partial), S13 (kept for now), S18 and S19 (continuing with
 each owning change), and X01 (not on the roadmap). Every other audit item is
 done. The audit also records the rejected and deferred product calls.
+
+The approved simplification work of December 2026 is finished. Its
+[decisions](#simplification-decisions-2026-12) list what was kept, rejected and
+deferred.
 
 ## Retired, rejected and paused
 
@@ -58,7 +64,7 @@ unanchored advisories and review-scope exclusions. They are not on the roadmap.
 | Run-health record (2026-10-16) | Grade and job rows only | No stored action, reasons, notes or critique coverage. The renderer derives the action line. |
 | State overflow (2026-10-16) | Fix the causes; do not shed | The SPEC-52 draft's shed ladder, backend-aware ceilings and shed provenance are not adopted. |
 | Marker `source=` (2026-10-19) | Permanently optional in the marker grammar | No longer written since 3.0.0. Threads that are never refreshed keep it indefinitely, so the reader stays. |
-| Dependency release age (2026-10-19) | No minimum release age | Updates take the latest release, including manual `.pin` refreshes. Since 2026-12-23 Renovate opens them [weekly](#simplification-decisions-2026-12-23), not as soon as they are released. |
+| Dependency release age (2026-10-19) | No minimum release age | Updates take the latest release, including manual `.pin` refreshes. Since 2026-12-23 Renovate opens them [weekly](#simplification-decisions-2026-12), not as soon as they are released. |
 
 ## Post-3.1.1 decisions (2026-11-27)
 
@@ -74,12 +80,49 @@ unanchored advisories and review-scope exclusions. They are not on the roadmap.
 | Cursor CLI in the public reviewer image | Remove it and retire the seat (2026-12-24) | The CLI is proprietary and has no confirmed redistribution licence. 4.0.0 removed the CLI and paused the seat; 5.0.0 retires the seat with its settings and credential ([ADR-0003](../decisions/0003-product-invariants-and-complexity-envelope.md#amendment-2026-12-24-cursor-seat-retired)). |
 | Replacement | Do not wait for one (2026-12-24) | Replaces the earlier decision to wait for Grok Build. [PR #358](https://github.com/seanleecoder/code-tribunal/pull/358) is undecided, and any fourth reviewer needs its own ADR. |
 
-## Simplification decisions (2026-12-23)
+## Simplification decisions (2026-12)
 
 | Question | Decision | Consequence |
 |---|---|---|
 | Historical material on `main` | Delete | The `release/` notes, `archive/` plans, changelog before 3.0.0, finished runs in the consumer-projects page and the Cursor runtime probe are gone from `main`. Git history and `v4.0.0` hold them ([ADR-0004](../decisions/0004-simplified-release-process.md) decision 5). |
 | Renovate cadence | One grouped pull request a week | Renovate groups updates on Monday mornings (UTC). Major updates get their own grouped pull request, and known vulnerabilities in direct npm and Python dependencies are fixed at once. One bad update blocks its group. |
+| Agent CLIs (2026-12-24) | Keep them for reviews and critique | Different harnesses give different perspectives on a change. Replacing them with direct OpenRouter calls is rejected, so simplify what surrounds the harnesses. |
+| Platforms and images (2026-12-24) | Keep GitLab, both container images and the current job layout | GitLab support is needed. Dropping the images, or merging them into one image and three jobs, only made sense without the agent CLIs. |
+| Automatic self-review (2026-12-24) | Keep it manual | Self-review is no safety net for live platform behavior, so the canary must cover it. |
+| Canary live checks (2026-12-24) | Keep a panel and a thread lifecycle on both platforms | Test fakes cannot prove token scope, GraphQL thread resolution or registry pulls. Drop another live step only when an ordinary test covers it and the live platform adds nothing. |
+| CLI image gates (2026-12-24) | Share the plumbing; keep every case | The cases catch a CLI update that changes tool access or output. The test drivers must not ship in the image. |
+| Developer tooling (2026-12-24) | Keep the Termux Ruff installer, `scan_evidence_leaks.py` and `post_result.schema.json` | Development happens on Termux, the [runbook](../evidence/RUNBOOK.md#leak-audit) uses the leak scanner, and the schema describes a versioned output artifact that the canary checks. |
+| User settings (2026-12-24) | Keep timeouts, effort and finding limits | Simplification covers internal tooling only. |
+
+### Deferred
+
+Each needs a new decision before work starts.
+
+| Item | Why it waits | Look again when |
+|---|---|---|
+| Use the harnesses' native review commands | Wanted later, not now | The maintainer takes it up; the December 2026 work no longer blocks it |
+| Drop reply commands, automatic resolution and the GitHub resolve token | GitLab users may rely on them | Users say they do not. Remove the three together, because automatic resolution also uses `AI_REVIEW_GITHUB_RESOLVE_TOKEN` |
+| Remove the state ledger | Risks duplicate threads | The item above has shipped |
+
+**Keep native review possible.** Keep each seat's launch arguments and output codec
+separate, so that a seat can later return plain review text. Keep Git in the reviewer
+image, and let the shared image-gate harness accept a Git checkout as well as a copied
+snapshot.
+
+Known obstacle: `codex exec review` compares against a Git base, while the Codex seat
+has no shell and reads a copied snapshot. A shell would put the OpenRouter key and the
+source within reach of a malicious pull request. Start with a small Codex experiment.
+How the Claude and OpenCode commands behave in this setup is unverified.
+
+### Do not cut
+
+- The critique round. In 9 sampled runs, 6 of 10 surfaced findings needed a critic's
+  agreement. The sample is small and mostly demo changes.
+- The two-supporter rule. It is the product.
+- The separation between models and platform write tokens.
+- Pinned digests and signed tags.
+- Output escaping, secret redaction, symlink containment, and schema checks on model
+  output and saved state.
 
 ## Repository-tool health decisions (2026-11-26)
 
