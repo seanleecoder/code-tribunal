@@ -61,7 +61,6 @@ def renamed(items: list[dict], old: str, new: str) -> list[dict]:
         "grep-no-match",
         "grep-missing",
         "glob-missing",
-        "read-outside",
         "grep-invalid-pattern",
         "read-invalid-input",
     ],
@@ -140,32 +139,21 @@ def test_a_permission_denial_overrides_a_benign_result() -> None:
         load(stream(items))
 
 
-def _refusal_variants() -> dict[str, list[dict]]:
-    """The captured outside-root refusal, changed so each benign condition fails."""
-    init = next(e for e in events("read-outside") if e.get("subtype") == "init")
-    variants = {}
-    in_root = events("read-outside")
-    for block in _repository_results(in_root):
-        block["content"] = (
-            f"Claude requested permissions to read from {init['cwd']}/x.py, "
-            "but you haven't granted it yet."
-        )
-    variants["in-root path"] = in_root
-    no_cwd = events("read-outside")
-    for event in no_cwd:
-        if event.get("subtype") == "init":
-            del event["cwd"]
-    variants["unknown cwd"] = no_cwd
-    undenied = events("read-outside")
-    undenied[-1]["permission_denials"] = []
-    variants["no denial"] = undenied
-    return variants
-
-
-@pytest.mark.parametrize("variant", ["in-root path", "unknown cwd", "no denial"])
-def test_only_an_outside_root_refusal_is_benign(variant: str) -> None:
+def test_a_review_whose_every_call_was_refused_is_unusable() -> None:
+    # The CLI exits 0 with an answer, but the review saw nothing outside the diff.
+    data = capture("read-outside")
+    assert data["returncode"] == 0
     with pytest.raises(AdapterModelError, match=FAILED):
-        load(stream(_refusal_variants()[variant]))
+        load(data["stdout"])
+
+
+def test_one_healthy_call_recovers_a_refused_one() -> None:
+    refused = events("read-outside")
+    healthy = renamed(events("read-success"), call_ids(events("read-success"))[0], "toolu_ok")
+    combined = refused[:-1] + healthy[2:4] + refused[-1:]
+    assert len(call_ids(combined)) == 2
+    assert combined[-1]["permission_denials"]
+    assert load(stream(combined)) == {"findings": []}
 
 
 def test_unreadable_directory_search_errors_stay_unusable() -> None:
@@ -243,6 +231,7 @@ def test_a_tool_free_review_stays_valid() -> None:
         ("read-missing", "success"),
         ("grep-no-match", "success"),
         ("read-eacces", "model_error"),
+        ("read-outside", "model_error"),
     ],
 )
 def test_runner_outcome_and_reducer_eligibility(tmp_path: Path, monkeypatch, label, status) -> None:

@@ -184,6 +184,19 @@ def test_fault_check_requires_the_scripted_answer_and_the_health_reason() -> Non
     assert smoke.check(cases["recovered"], recovered) == []
 
 
+def test_a_refused_review_must_be_rejected_by_the_health_check() -> None:
+    outside = next(c for c in smoke.cases("faults") if c.label == "read-outside")
+    refusal = {"is_error": True, "text": "Claude requested permissions to read from /x, but"}
+    good = evidence(
+        adapter_status="model_error",
+        results={smoke.step_id(0): refusal},
+        error_message=smoke.TOOL_HEALTH_FAILURE,
+    )
+    assert smoke.check(outside, good) == []
+    assert smoke.check(outside, {**good, "error_message": "unrelated"})
+    assert smoke.check(outside, {**good, "adapter_status": "success", "error_message": None})
+
+
 def test_critique_must_not_be_offered_repository_tools() -> None:
     critique = next(c for c in smoke.cases("stock") if c.stage == "critique")
     assert smoke.check(critique, evidence(offered_tools=["StructuredOutput"], results={})) == []
@@ -201,11 +214,13 @@ def test_profiles_cover_controls_faults_and_benign_lookups() -> None:
         "grep-missing",
         "glob-missing",
         "read-outside",
+        "outside-recovered",
         "grep-invalid-pattern",
         "read-invalid-input",
         "recovered",
     ]
-    assert faults["read-fault"].expected_status == "model_error"
+    rejected = [c.label for c in faults.values() if c.expected_status == "model_error"]
+    assert rejected == ["read-fault", "read-outside"]
     assert faults["recovered"].expected_status == "success" and faults["recovered"].fault_step == 0
     assert all(c.expected_status == "success" for c in smoke.cases("stock"))
 

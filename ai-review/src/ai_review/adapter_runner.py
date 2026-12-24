@@ -36,6 +36,7 @@ from .canary_repo_read import (
     WITNESSED_REVIEWERS,
     fixture_read_observed,
     read_witness,
+    unread_reason,
     witness_path,
 )
 from .config import (
@@ -306,7 +307,14 @@ def run_adapter(reviewer: str, stage: str) -> int:
                 )
                 write_canonical_json(
                     witness,
-                    read_witness(platform, reviewer, reviewer_image, finalized, observed=observed),
+                    read_witness(
+                        platform,
+                        reviewer,
+                        reviewer_image,
+                        finalized,
+                        observed=observed,
+                        reason=None if observed else unread_reason(reviewer, result.stdout),
+                    ),
                 )
             except Exception as exc:
                 # Canary validation rejects absent evidence independently of the batch.

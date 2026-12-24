@@ -247,6 +247,11 @@ class ReviewerSetupTests(unittest.TestCase):
                 tools = command[command.index("--tools") + 1]
                 self.assertEqual(tools, "Read,Grep,Glob" if stage == "review" else "")
                 self.assertEqual("--add-dir" in command, stage == "review")
+                self.assertEqual("--append-system-prompt" in command, stage == "review")
+                if stage == "review":
+                    # Claude is told the exact folder its tools may read.
+                    instruction = command[command.index("--append-system-prompt") + 1]
+                    self.assertIn(f"is in {kwargs['cwd']}. ", instruction)
                 self.assertTrue(Path(env["HOME"]).is_dir())
                 self.assertEqual(list(Path(kwargs["cwd"]).iterdir()), [])
                 stdout = "banner\n" if stage == rejected_stage else '{"type":"result"}\n'

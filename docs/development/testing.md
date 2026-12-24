@@ -98,9 +98,10 @@ The image workflow runs the gate unconditionally before image handoff.
     first proves its precondition from the runner process.
   - These stay `success`:
     - a missing file, a no-match search, and `Grep` or `Glob` on a missing path;
-    - an outside-root `Read` refusal;
     - an invalid `Grep` pattern and an invalid `Read` input;
-    - a fault followed by a successful read.
+    - a fault or a refusal followed by a successful read.
+  - A `Read` outside the copied root is refused. With no other call, the runner
+    must record `model_error`: that review saw nothing beyond the diff.
 - The wrapper's scratch is a container-local tmpfs, so a rootful daemon leaves
   nothing on the host.
 
@@ -125,7 +126,8 @@ OpenCode session history, which the client reports as one boolean through a
 runner-owned file outside the snapshot and the artifacts. A completed,
 content-bearing `Read`/`read`/`read_file` or search result must contain content
 from the helper. A requested path, a model's claim, an empty result or a no-match
-search does not count. Each seat writes `canary/<reviewer>-repo-read.json`, and
+search does not count. Each seat writes `canary/<reviewer>-repo-read.json`, with
+a short fixed reason when the read was not observed, and
 each collector accepts only the matching review job's own file. The panel
 validator checks every witness against the seat, run, effective configuration,
 platform, fixture and reviewer image. The panel summary identifies each tested
