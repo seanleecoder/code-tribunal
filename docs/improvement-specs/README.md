@@ -18,7 +18,9 @@ sequence.
 
 ## Open specifications
 
-None.
+- [Simplification plan](simplification-plan.md): ranked options with their status,
+  open decisions and how to continue. Items 1 and 2 are done; the rest need a
+  maintainer decision.
 
 ## Open follow-ups
 
