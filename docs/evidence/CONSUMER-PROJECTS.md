@@ -63,9 +63,9 @@ live in the called workflow. Do not paste the reusable implementation into a
 caller file; it has no automatic trigger. Temporary mock checks use the canary's
 caller/reusable pair instead of enabling mocks through the production caller.
 
-**Resting deployment:** as of 2026-12-23 `main` calls the reusable workflow at
-`e0d13612b8ce1ab4c7ada3bea8aa3c409b43fe18` (`v4.0.0`), adopted by PR #71 (merge
-`0d68e8d`). The previous deployment was `v3.1.1` at `37b1fcc`, from PR #62.
+**Resting deployment:** as of 2026-12-24 `main` calls the reusable workflow at
+`e12b02a519dc42e9b2589798f45fc12c1deeac36` (`v5.0.0`), adopted by PR #77 (merge
+`ff898b7`). The previous deployment was `v4.0.0` at `e0d1361`, from PR #71.
 This is recorded evidence, not a current pin recommendation.
 
 ### Branch and PR conventions
@@ -136,9 +136,9 @@ Public, project id `84667714`. Recorded configuration:
   and a stale `AI_REVIEW_LOCAL_MOCK=1` silently invalidates a real run.
 - `.gitlab-ci.yml` on `main` is the documented
   [direct include](../getting-started/examples/gitlab-direct.yml) of the template
-  at `8678cb2debb99f163b4d43165d6232dbfdbb4708` (4.0.0), adopted by MR `!77`
-  (merge `a80a453`). The previous deployment was template `0d34d2c` (3.1.1),
-  from MR `!69`. The canary's temporary branches
+  at `80954a872e65babad3e9dad65606433fea56d338` (5.0.0), adopted by MR `!85`
+  (merge `67a46e2`). The previous deployment was template `8678cb2` (4.0.0),
+  from MR `!77`. The canary's temporary branches
   install a direct include at the candidate template SHA, independently of this
   resting deployment.
 
