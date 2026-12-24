@@ -64,6 +64,3 @@ captured corpus, with duplicate-key and ambiguity rejection preserved.
   output, whose source IDs bind normalized path and category. A hand-built
   artifact that reuses one source ID across path/category buckets may order tied
   groups differently.
-- **S17 scope membership.** Private case names and per-scope counts are not
-  distribution contracts. Every case module must still belong to exactly one
-  smoke scope.
