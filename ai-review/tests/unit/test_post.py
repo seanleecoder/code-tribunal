@@ -472,6 +472,9 @@ class PostTests(PostCase):
         )
         self.assertEqual(result["status"], "stale_head")
         self.assertEqual(client.created, 0)
+        self.assertEqual(client.updated, 0)
+        self.assertEqual(client.summary_notes, [])
+        self.assertEqual(client.state_notes, [])
         validate_instance(result, "post_result.schema.json")
 
     def test_post_dry_run_creates_added_line_only(self) -> None:

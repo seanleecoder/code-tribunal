@@ -190,9 +190,11 @@ This proves the route, not the deny policy; see [carried gaps](#carried-coverage
 
 ### Manual lifecycle chain
 
-The canary's `lifecycle` campaign automates this on both platforms. Use one change
-request and one mock finding identity, and capture run, job and platform object IDs
-at every step:
+The canary's `lifecycle` campaign automates steps 1, 3, 4 and 5 on both platforms.
+The unchanged rerun in step 4 also covers step 2. Steps 6 to 8 are covered by the
+[integration tests](README.md#live-versus-regression-coverage); drive them by hand
+only to probe a platform problem. Use one change request and one mock finding
+identity, and capture run, job and platform object IDs at every step:
 
 1. create (`blocking`): one inline discussion at the mapped line, a successful
    `post`, and a change request that stays mergeable as far as Code Tribunal is
@@ -215,9 +217,10 @@ at every step:
 
 ### GitLab hostile-MR checklist
 
-The canary's `hostile` campaign automates these probes on the demo, except the
-exact-value leak scan in probe 3. Run them by hand before a production rollout on
-your own GitLab deployment, or for a fork-based variant.
+The canary's `hostile` campaign automates these probes on the demo, except the audit
+in probe 2, which unit tests cover, and the exact-value leak scan in probe 3. Run
+them by hand before a production rollout on your own GitLab deployment, or for a
+fork-based variant.
 
 1. Open a merge request from an **unprotected** source branch or fork, and confirm
    through the branches API that its effective `protected` flag is false, including

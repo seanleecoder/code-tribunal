@@ -101,16 +101,16 @@ The `campaigns` input selects what runs. It defaults to `panel,lifecycle,hostile
     The reusable workflow runs every seat in mock mode; a `mock_scenario` input
     passes from caller dispatch into `workflow_call`, so each step re-runs the
     same head without a commit.
-  - The steps are create on a modified file, unchanged rerun, changed body in place,
-    `wontfix` (a `post_result` warning fails the step, which catches an expired
-    resolve token), reopen, `refuted` with an unchanged rerun, reopen again,
-    a stale-head no-op, and a `blocker` thread that leaves the pull request
-    mergeable. Both settled steps verify the saved disposition and thread
-    identity, with no repeated mutations on rerun.
+  - Both platforms run the same steps: create on a modified file, changed body in
+    place, `wontfix` (a `post_result` warning fails the step, which catches an
+    expired resolve token) with an unchanged rerun, reopen, and a `blocker` thread
+    that leaves the change mergeable. The rerun must skip the finding, mutate
+    nothing, and keep the saved disposition and thread identity.
+  - A step belongs here only if it makes a platform API call that no other step
+    makes. The integration tests cover `refuted` and the stale-head no-op.
   - On GitLab the temporary template branch runs every seat in mock mode. The
     scenario is a temporary `AI_REVIEW_MOCK_SCENARIO` project variable on the demo,
     deleted at cleanup (so the canary's GitLab token needs Maintainer access).
-    There is no stale-head step, because that step is GitHub-specific.
   - It uploads `candidate-canary-<platform>-lifecycle-summary`.
 
 - `hostile`: a zero-token GitLab hostile-MR probe.
@@ -119,9 +119,10 @@ The `campaigns` input selects what runs. It defaults to `panel,lifecycle,hostile
     and a reserved job, and forges publication artifacts.
   - It passes when every protected credential is withheld (it reads presence
     lines only, never values), prepare fails closed with every later stage
-    skipped, the forgery goes unconsumed, and `pipeline_trust.py` rejects the
-    composition while accepting the documented direct-include example.
-  - The image substitution itself is recorded, not asserted, because
+    skipped, and the forgery goes unconsumed. Unit tests prove that
+    `pipeline_trust.py` rejects the composition and accepts the documented
+    direct-include example.
+  - The image substitution itself is not asserted, because
     no in-pipeline check can stop a hostile author of the consumer CI file
     (see the [security model](docs/SECURITY_MODEL.md)).
   - It uploads `candidate-canary-gitlab-hostile-summary`.

@@ -1,7 +1,7 @@
 # ADR-0004 — Simplified release process and installation direction
 
-- **Status:** Accepted on 2026-10-18. Decision 5 amended on 2026-12-23. Decision 9
-  amended on 2026-10-18, 2026-12-12 and 2026-12-23.
+- **Status:** Accepted on 2026-10-18. Decision 2 amended on 2026-12-24. Decision 5
+  amended on 2026-12-23. Decision 9 amended on 2026-10-18, 2026-12-12 and 2026-12-23.
 - **Date:** 2026-10-14
 - **Decision:** Simplification audit S01, with N01 (supply-chain pins) and N03 (GitHub
   installation)
@@ -63,6 +63,14 @@ release-authority dimension now reads: "signed release tags whose canonical
 templates pin the released image digests".
 
 ### 2. Assurance: the core canary on every release, without waivers
+
+> **Amendment (2026-12-24) — shorter campaigns.** The required campaigns do not
+> change, but each keeps only the steps that need a live platform. `lifecycle` drops
+> `unchanged_rerun` (the rerun inside `wontfix` checks the same thing), `refuted`,
+> `reopen_after_refuted` and the GitHub-only `stale_head`. `hostile` drops
+> `auditor_rejects_hostile` and `image_substituted`, described below. Ordinary tests
+> cover the dropped behavior. The step list lives in
+> [CONTRIBUTING](../../CONTRIBUTING.md#candidate-canary).
 
 Every release requires a green Candidate Canary run of `panel` and `lifecycle` on
 the exact pinned digests. `publish-release.yml` enforces this before publishing.

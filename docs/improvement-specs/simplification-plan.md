@@ -12,8 +12,8 @@ decision.
 Last updated: 2026-12-24.
 
 - **Done:** items 1 and 2, in [PR #404](https://github.com/seanleecoder/code-tribunal/pull/404).
-- **In progress:** nothing.
-- **Next:** item 8, the Candidate Canary clean-up.
+- **In progress:** item 8, the Candidate Canary clean-up, on branch `canary-cleanup`.
+- **Next:** the second part of item 8, described in its notes.
 - **Check:** Renovate's first grouped pull request is due early on Monday
   2026-12-28 (UTC). Confirm that it groups updates as intended.
 
@@ -47,7 +47,7 @@ are rough estimates of deletions.
 |---|---|---|---|---|---|---|
 | – | 1 | Delete historical material and the Cursor probe | about 4,000 lines | Very low | none | **done**, #404 |
 | – | 2 | Group Renovate into weekly pull requests | Far fewer pull requests | Low: one bad update blocks its group | none | **done**, #404 |
-| 1 | 8 | Merge duplicate canary code and trim steps | 1,500–2,500 lines, shorter releases | Low to medium: a dropped step may hide a platform bug | any | approved |
+| 1 | 8 | Merge duplicate canary code and trim steps | 1,500–2,500 lines, shorter releases | Low to medium: a dropped step may hide a platform bug | any | in progress, `canary-cleanup` |
 | 2 | 14 | Share one test harness between the CLI image gates | 600–900 lines; a new harness gets cheaper to test | Low if every case is kept | any | approved |
 | 3 | 10 | Trim internal schemas and developer tooling | 700–1,000 lines | Low: no user-visible change | any | approved |
 | 4 | 5 | Retire the Cursor seat | about 450 lines, one credential | Low: 4.0.0 already rejects it | 5.0.0 | approved |
@@ -68,6 +68,12 @@ Keep a real panel and a thread lifecycle on **both** platforms.
   safety net.
 - Move code shared by the two platform drivers into the common module.
 - Dropping a campaign, or changing what a release requires, amends ADR-0004.
+- **Part 1, live steps:** `lifecycle` goes from 11 review runs to 5 on GitHub and
+  from 9 to 5 on GitLab. See the ADR-0004 decision 2 amendment.
+- **Part 2, code:** merge the three workflow jobs, the two panel summary steps and
+  `validate_candidate_canary.py` into one create, run, cleanup path; simplify the
+  GitLab client's retry rules and their tests. This changes summaries that
+  `check_release.py` reads, so it is a separate pull request.
 - Prove the result with a full canary run before a release depends on it. The
   `panel` campaign spends model tokens and needs the maintainer's approval.
 
@@ -160,3 +166,6 @@ Item 13, freezing or archiving the project, was listed as an option and not chos
 - **2026-12-24:** The maintainer decided the open items. The CLIs and GitLab stay,
   which rejects items 4, 6, 7 and 12. Items 5, 8, 10 and 14 are approved; 14 and 15
   are new.
+- **2026-12-24:** Item 8 started. In the 25 most recent canary runs, the two mock
+  campaign failures were in `create` and in the canary's own log parsing, not in a
+  step that part 1 drops.

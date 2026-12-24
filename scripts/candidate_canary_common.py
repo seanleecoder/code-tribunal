@@ -390,6 +390,8 @@ class Lifecycle:
     A platform subclass starts and completes review runs, reads the bot's finding
     threads as dicts with at least ``id``, ``path`` and ``body`` (the created one
     is kept as ``self.root`` for the other hooks), and reports mergeability.
+    Each step calls a platform API that the test fakes cannot vouch for. Behavior
+    that only repeats those calls is left to the integration tests.
     ``run_key`` names the run identity in each step's observation: ``run_id`` and
     ``persist_run_id`` on GitHub, ``pipeline`` and ``persist_pipeline`` on GitLab.
     """
@@ -444,11 +446,11 @@ class Lifecycle:
                 return thread
         raise LifecycleFailure("the finding thread is missing")
 
-    def review(self, run: int, *, expect_status: str = "success") -> tuple[int, dict[str, Any]]:
+    def review(self, run: int) -> tuple[int, dict[str, Any]]:
         run, post = self.complete(run)
         expect(
-            post.get("status") == expect_status,
-            f"post status {post.get('status')!r}, expected {expect_status!r}",
+            post.get("status") == "success",
+            f"post status {post.get('status')!r}, expected 'success'",
         )
         return run, post
 
@@ -467,12 +469,6 @@ class Lifecycle:
             **post_counts(post),
         }
 
-    def step_unchanged(self) -> dict[str, Any]:
-        run, post = self.review(self.rerun("blocking"))
-        expect(post.get("created_discussions") == 0, "unchanged rerun created a discussion")
-        expect((post.get("skipped_unchanged") or 0) >= 1, "unchanged rerun skipped nothing")
-        return {self.run_key: run, **post_counts(post)}
-
     def step_changed_body(self) -> dict[str, Any]:
         before = parse_marker(str(self.thread()["body"]))
         run, post = self.review(self.rerun("blocking_alt"))
@@ -489,29 +485,25 @@ class Lifecycle:
         return {self.run_key: run, **post_counts(post)}
 
     def step_wontfix(self) -> dict[str, Any]:
-        return self._step_settled("wontfix")
-
-    def step_refuted(self) -> dict[str, Any]:
-        return self._step_settled("refuted")
-
-    def _step_settled(self, disposition: str) -> dict[str, Any]:
-        self.reply(f"/ai-review {disposition}")
+        self.reply("/ai-review wontfix")
         run, post = self.review(self.rerun("blocking"))
         # A failed resolution is only a post_result warning, so an expired resolve
         # token must be caught here rather than by a green run.
         expect(not post.get("warnings"), "post reported warnings; check the resolve token")
-        expect((post.get("resolved_discussions") or 0) >= 1, f"{disposition} resolved nothing")
-        expect(self.resolved(), f"thread is not resolved after {disposition}")
-        saved = self.saved_disposition(disposition)
+        expect((post.get("resolved_discussions") or 0) >= 1, "wontfix resolved nothing")
+        expect(self.resolved(), "thread is not resolved after wontfix")
+        saved = self.saved_disposition("wontfix")
+        # The unchanged rerun: the live body and state must read back as already published.
         persist, persisted = self.review(self.rerun("blocking"))
-        expect(not persisted.get("warnings"), f"{disposition} rerun reported warnings")
+        expect(not persisted.get("warnings"), "wontfix rerun reported warnings")
         expect(
             not post_mutated(persisted),
-            f"{disposition} rerun mutated the review instead of preserving the disposition",
+            "wontfix rerun mutated the review instead of preserving the disposition",
         )
-        saved_after = self.saved_disposition(disposition)
-        expect(saved_after == saved, f"{disposition} rerun changed the saved finding identity")
-        expect(self.resolved(), f"{disposition} did not persist")
+        expect((persisted.get("skipped_unchanged") or 0) >= 1, "unchanged rerun skipped nothing")
+        saved_after = self.saved_disposition("wontfix")
+        expect(saved_after == saved, "wontfix rerun changed the saved finding identity")
+        expect(self.resolved(), "wontfix did not persist")
         return {
             self.run_key: run,
             f"persist_{self.run_key}": persist,
@@ -546,11 +538,8 @@ class Lifecycle:
     def steps(self) -> tuple[tuple[str, LifecycleStep], ...]:
         return (
             ("create", self.step_create),
-            ("unchanged_rerun", self.step_unchanged),
             ("changed_body", self.step_changed_body),
             ("wontfix", self.step_wontfix),
             ("reopen", self.step_reopen),
-            ("refuted", self.step_refuted),
-            ("reopen_after_refuted", self.step_reopen),
             ("blocker_does_not_block", self.step_blocker_does_not_block),
         )
