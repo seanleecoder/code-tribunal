@@ -8,6 +8,17 @@ versioning. Entries before 3.0.0 are in the
 
 ## [Unreleased]
 
+### Changed
+
+- A Claude review whose every repository call was refused is now recorded as
+  `model_error`. Until now it counted as a success when the refused paths were
+  outside the review folder, although the reviewer had seen only the diff.
+
+### Fixed
+
+- Claude is told the exact folder its repository tools may read, so it should no
+  longer guess a path outside that folder and give up.
+
 ## [4.0.0] - 2026-12-23
 
 ### Removed

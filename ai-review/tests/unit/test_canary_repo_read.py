@@ -265,6 +265,7 @@ def test_generated_panel_observes_read_through_shipped_runner(tmp_path, platform
         "run_id": manifest["run_id"],
         "effective_config_sha256": manifest["effective_config_sha256"],
         "observed": observed,
+        **({} if observed else {"reason": probe.NO_REPOSITORY_CALL}),
     }
 
 
@@ -394,6 +395,33 @@ def test_claude_witness_parses_grep_by_scope_and_options(
     assert probe.claude_fixture_read_observed(stdout, ROOT_DIR) is observed
     errored = _claude_stream("Grep", arguments, text, is_error=True)
     assert probe.claude_fixture_read_observed(errored, ROOT_DIR) is False
+
+
+REFUSAL = (
+    "Claude requested permissions to read from /src/access.py, but you haven't granted it yet."
+)
+
+
+@pytest.mark.parametrize(
+    ("reviewer", "stdout", "reason"),
+    [
+        ("claude", json.dumps({"type": "result"}), probe.NO_REPOSITORY_CALL),
+        (
+            "claude",
+            _claude_stream("Read", {"file_path": "/src/access.py"}, REFUSAL, is_error=True),
+            probe.REPOSITORY_CALL_REFUSED,
+        ),
+        # File content that quotes a refusal is not one.
+        ("claude", _claude_stream("Read", READ, REFUSAL), probe.NO_FIXTURE_CONTENT),
+        ("claude", _claude_stream("Glob", {"pattern": "**"}, "x"), probe.NO_FIXTURE_CONTENT),
+        ("codex", json.dumps(_event(type="agent_message", server=None)), probe.NO_REPOSITORY_CALL),
+        ("codex", json.dumps(_event(status="failed")), probe.NO_FIXTURE_CONTENT),
+        ("opencode", "", probe.NO_FIXTURE_CONTENT),
+    ],
+)
+def test_unread_reason_is_fixed_text(reviewer: str, stdout: str, reason: str) -> None:
+    assert probe.unread_reason(reviewer, stdout) == reason
+    assert reason in probe.UNREAD_REASONS
 
 
 def test_claude_witness_ignores_a_result_without_its_call():

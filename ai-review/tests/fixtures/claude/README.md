@@ -37,9 +37,8 @@ random sentinels, none of which is secret.
   own `change.diff`, outside the copied root. The CLI refuses it with `is_error:
   true`, `Claude requested permissions to read from <path>, but you haven't
   granted it yet.`, and a matching terminal `permission_denials` entry, then exits
-  0 with `structured_output`. The codec treats it as benign only for a denied
-  repository call whose path is outside the `system/init` `cwd`, which is the
-  review root.
+  0 with `structured_output`. A denied call counts as failed, so a review whose
+  every repository call was refused is unusable.
 - `grep-invalid-pattern` and `read-invalid-input` were captured the same way on
   2026-11-26. A `Grep` for `run_adapter(` returns `is_error: true` with `Search
   failed — ripgrep rejected the pattern, glob, or file type without searching:`.

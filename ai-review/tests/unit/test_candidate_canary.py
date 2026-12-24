@@ -351,11 +351,30 @@ class PanelValidationTests(unittest.TestCase):
             ):
                 self._validate()
 
+    def test_an_unverified_read_names_only_a_known_reason(self) -> None:
+        reason = self.panel.UNREAD_REASONS[0]
+        name = witness_path("claude").name
+        for value, expected in (
+            (reason, f": {reason}"),
+            ("model text", ""),
+            (["x"], ""),
+            (None, ""),
+        ):
+            with (
+                self.subTest(value=value),
+                mock.patch.dict(self.artifacts[name], {"observed": False, "reason": value}),
+                self.assertRaises(self.panel.StepFailure) as failure,
+            ):
+                self._validate()
+            self.assertEqual(
+                str(failure.exception), f"claude repository read was not verified{expected}"
+            )
+
     def test_missing_or_invalid_artifacts_fail_without_quoting_them(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "post" / "post_result.json"
             path.parent.mkdir()
-            for content in (None, '{"secret":', '{"secret": "model output"}'):
+            for content in (None, '{"secret":', '["secret"]', '{"secret": "model output"}'):
                 if content is not None:
                     path.write_text(content, encoding="utf-8")
                 with (

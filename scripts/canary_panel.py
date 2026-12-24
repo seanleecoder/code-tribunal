@@ -7,7 +7,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ai_review.canary_repo_read import WITNESSED_REVIEWERS, read_witness, witness_path
+from ai_review.canary_repo_read import (
+    UNREAD_REASONS,
+    WITNESSED_REVIEWERS,
+    read_witness,
+    witness_path,
+)
 from ai_review.reviewers import ACTIVE_REVIEWERS
 from ai_review.schema import batch_usable, load_json_file, validate_artifact
 from candidate_canary_common import Step, StepFailure, expect
@@ -16,6 +21,8 @@ from candidate_canary_common import Step, StepFailure, expect
 def _load(path: Path, schema: str | None = None) -> dict[str, Any]:
     try:
         value = load_json_file(path)
+        if not isinstance(value, dict):
+            raise ValueError("not a JSON object")
         if schema is not None:
             validate_artifact(value, schema)
     except OSError, ValueError:
@@ -54,10 +61,13 @@ def validate_panel(platform: str, collected: Path, reviewer_image: str) -> dict[
         if reviewer in WITNESSED_REVIEWERS:
             witness = _load(output / witness_path(reviewer))
             expected = read_witness(platform, reviewer, reviewer_image, manifest, observed=True)
+            # Step errors are published, so quote only the runner's own fixed text.
+            reason = witness.get("reason")
+            detail = f": {reason}" if reason in UNREAD_REASONS else ""
             # Equality alone would accept `observed: 1`, since 1 == True.
             expect(
                 witness == expected and witness["observed"] is True,
-                f"{reviewer} repository read was not verified",
+                f"{reviewer} repository read was not verified{detail}",
             )
             repository_read = True
         seats[reviewer] = {

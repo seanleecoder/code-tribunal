@@ -15,9 +15,9 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .adapter_output import _claude_tool_result_text, _outside_root
+from .adapter_output import _claude_tool_result_text
 from .canonical import json_loads_no_duplicates
-from .reviewers import CODEX_REPO_SERVER
+from .reviewers import CLAUDE_REPOSITORY_TOOLS, CODEX_REPO_SERVER
 
 FIXTURE_PATH = PurePosixPath("src/access.py")
 _FIXTURE_ANCESTORS = frozenset(parent.as_posix() for parent in FIXTURE_PATH.parents)
@@ -31,6 +31,14 @@ CANARY_REVIEW_ENV = frozenset({PLATFORM_ENV, IMAGE_ENV})
 # own environment, naming a runner-owned file outside the snapshot and the
 # artifacts. The client writes its boolean observation there after success.
 OPENCODE_OBSERVATION_ENV = "AI_REVIEW_CANARY_OBSERVATION_FILE"
+
+# Why a read went unverified. The canary publishes these, so they are fixed text
+# and never quote a path, a tool result or the model.
+NO_REPOSITORY_CALL = "no repository tool was called"
+REPOSITORY_CALL_REFUSED = "a repository call was refused"
+NO_FIXTURE_CONTENT = "no result held the fixture's content"
+UNREAD_REASONS = (NO_REPOSITORY_CALL, REPOSITORY_CALL_REFUSED, NO_FIXTURE_CONTENT)
+_CLAUDE_REFUSAL_PREFIX = "Claude requested permissions to read from "
 
 # read_file numbers every source line `<n>\t<text>`; its notes, such as a
 # start_line past the end of the file, carry no helper content.
@@ -55,6 +63,12 @@ _OPENCODE_GREP_LINE = re.compile(r"^\s+Line ([0-9]+): (.*)$")
 
 def witness_path(reviewer: str) -> Path:
     return WITNESS_DIR / f"{reviewer}-repo-read.json"
+
+
+def _outside_root(path: str, root: str) -> bool:
+    """Whether ``path`` lies lexically outside ``root``; never for the root ``/``."""
+    root, path = posixpath.normpath(root), posixpath.normpath(path)
+    return root != "/" and path != root and not path.startswith(root + "/")
 
 
 def _relative_path(path: str, root: str | None) -> str | None:
@@ -282,6 +296,32 @@ def fixture_read_observed(
     raise ValueError(f"{reviewer} has no repository-read witness")
 
 
+def unread_reason(reviewer: str, stdout: str) -> str:
+    """Why an admitted review has no fixture read, as one of ``UNREAD_REASONS``."""
+    if reviewer not in ("claude", "codex"):
+        # OpenCode's client reports only a boolean from its session history.
+        return NO_FIXTURE_CONTENT
+    called = False
+    for event in _jsonl(stdout):
+        item = event.get("item")
+        if isinstance(item, dict) and item.get("server") == CODEX_REPO_SERVER:
+            called = True
+        message = event.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        for block in content if isinstance(content, list) else ():
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use" and block.get("name") in CLAUDE_REPOSITORY_TOOLS:
+                called = True
+            elif (
+                block.get("type") == "tool_result"
+                and block.get("is_error") is True
+                and _claude_tool_result_text(block).startswith(_CLAUDE_REFUSAL_PREFIX)
+            ):
+                return REPOSITORY_CALL_REFUSED
+    return NO_FIXTURE_CONTENT if called else NO_REPOSITORY_CALL
+
+
 def read_witness(
     platform: str,
     reviewer: str,
@@ -289,8 +329,9 @@ def read_witness(
     artifact: dict[str, Any],
     *,
     observed: bool,
+    reason: str | None = None,
 ) -> dict[str, Any]:
-    return {
+    witness = {
         "platform": platform,
         "reviewer": reviewer,
         "reviewer_image": reviewer_image,
@@ -299,3 +340,4 @@ def read_witness(
         "effective_config_sha256": artifact["effective_config_sha256"],
         "observed": observed,
     }
+    return witness if reason is None else {**witness, "reason": reason}

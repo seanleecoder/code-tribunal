@@ -87,6 +87,13 @@ def _definition(
 CODEX_REPO_SERVER = "repo"
 # The repository tools a Claude review is granted; its codec checks them.
 CLAUDE_REPOSITORY_TOOLS = ("Read", "Grep", "Glob")
+# Read asks for an absolute path, and Claude Code names its working directory only
+# once, after our prompt. A guessed path outside it is refused.
+_CLAUDE_ROOT_INSTRUCTION = (
+    "The repository under review is in {root}. Give Read, Grep and Glob absolute paths "
+    "inside that folder, such as {root}/src/example.py. If a call is refused, the path was "
+    "outside that folder: correct it and call the tool again."
+)
 _CODEX_REPO_CONFIG = f"--config=mcp_servers.{CODEX_REPO_SERVER}"
 
 # Stable (or deprecated, still default-on) feature flags of the pinned Codex
@@ -120,7 +127,14 @@ REVIEWERS: Mapping[str, ReviewerDefinition] = MappingProxyType(
                 "--json-schema",
                 "{schema_json}",
             ),
-            review_arguments=("--add-dir", "{root}", "--tools", ",".join(CLAUDE_REPOSITORY_TOOLS)),
+            review_arguments=(
+                "--add-dir",
+                "{root}",
+                "--append-system-prompt",
+                _CLAUDE_ROOT_INSTRUCTION,
+                "--tools",
+                ",".join(CLAUDE_REPOSITORY_TOOLS),
+            ),
             critique_arguments=("--tools", ""),
             # --bare cannot authenticate through OpenRouter's Anthropic route.
             # The safe-mode flag and explicit stage tool lists are intentional.

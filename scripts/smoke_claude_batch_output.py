@@ -15,8 +15,9 @@ tool_result came back, then the same valid answer through StructuredOutput.
   Read control, then a Read of the copied sentinel at mode 000. The CLI must
   report the path-specific EACCES and still supply the scripted answer, and the
   runner must record ``model_error`` for repository-tool health. Missing-file,
-  no-match, missing-path Grep and Glob, outside-root refusal, invalid-pattern,
-  invalid-input and recovered runs stay ``success``.
+  no-match, missing-path Grep and Glob, invalid-pattern, invalid-input and
+  recovered runs stay ``success``. A Read outside the root is refused, so a run
+  with no other call is ``model_error`` too.
 
 A stub failure, a missing fault signal or any unexpected outcome fails the gate.
 """
@@ -309,6 +310,9 @@ def check(case: Case, evidence: dict[str, Any]) -> list[str]:
         problems.append(f"critique was offered repository tools: {sorted(offered)}")
     if evidence["adapter_status"] != case.expected_status:
         problems.append(f"status {evidence['adapter_status']} != {case.expected_status}")
+    reason = evidence["error_message"]
+    if case.expected_status == "model_error" and reason != TOOL_HEALTH_FAILURE:
+        problems.append(f"the review was rejected for another reason: {reason!r}")
     results = evidence["results"]
     for index in range(len(case.steps)):
         if step_id(index) not in results:
@@ -336,9 +340,6 @@ def check(case: Case, evidence: dict[str, Any]) -> list[str]:
         ):
             # The CLI must still supply the answer, so only admission rejects it.
             problems.append("the CLI did not supply its answer after the fault")
-        reason = evidence["error_message"]
-        if case.expected_status == "model_error" and reason != TOOL_HEALTH_FAILURE:
-            problems.append(f"the fault was rejected for another reason: {reason!r}")
     return problems
 
 
@@ -454,6 +455,10 @@ def grep_sentinel(_root: str, sentinel: str) -> dict[str, Any]:
     return {"pattern": sentinel[:12], "output_mode": "content"}
 
 
+def outside_root(root: str, _sentinel: str) -> dict[str, Any]:
+    return {"file_path": str(Path(root).parents[2] / "change.diff")}
+
+
 def cases(profile: str) -> list[Case]:
     if profile == "stock":
         return [
@@ -498,7 +503,14 @@ def cases(profile: str) -> list[Case]:
         Case(
             # The case's own diff, outside the copied root: a deliberate scope refusal.
             "read-outside",
-            [("Read", lambda root, _s: {"file_path": str(Path(root).parents[2] / "change.diff")})],
+            [("Read", outside_root)],
+            expected_status="model_error",
+            expect_text={0: "Claude requested permissions to read from "},
+        ),
+        Case(
+            "outside-recovered",
+            [("Read", outside_root), ("Read", read("sentinel.txt"))],
+            sentinel_steps=(1,),
             expect_text={0: "Claude requested permissions to read from "},
         ),
         Case(
