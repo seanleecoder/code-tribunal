@@ -163,46 +163,20 @@ jobs:
           docker run --rm --workdir /tmp --read-only --tmpfs /tmp --env HOME=/tmp \
             "$AI_REVIEW_REVIEWER_TAG" python -m ai_review_smoke reviewer
 
-      - name: Verify pinned ripgrep and effective external-directory deny
-        # Spec-51 gate. Proves the pinned rg and opencode are the binaries the
-        # OpenCode client resolves, and that the client's own generated config
-        # resolves external_directory to deny while read/grep/glob stay allowed.
-        #
-        # Deliberately a step in this job rather than a separate one, and with no
-        # event condition. It needs no secret, so it needs no event restriction —
-        # and a separate job could only consume the image
-        # artifact, which is not uploaded for pull requests, so the probe would have
-        # skipped exactly the runs where a CLI or adapter change is under
-        # review. Here it gates merge as well as publication, since publish needs
-        # this job. It runs before the artifact is saved so a failed probe cannot
-        # even hand an image downstream.
-        shell: bash
-        run: scripts/smoke_opencode_search_tools.sh "$AI_REVIEW_REVIEWER_TAG"
-
-      - name: Verify OpenCode v2 batches and runtime isolation
-        # Real pinned server with a loopback stub provider and no egress. Covers
-        # both stages, exact batch equality, failure controls, ancestor discovery,
-        # permissions, rg execution/no-fetch and tool environment credentials.
-        # Selected redacted v2 responses in the job log substantiate fixtures.
-        # Unconditional: this is the runtime feasibility gate on PRs too.
-        shell: bash
-        run: scripts/smoke_opencode_batch_output.sh "$AI_REVIEW_REVIEWER_TAG"
+      # Image gates: each real pinned CLI runs against a scripted loopback provider
+      # with --network none and no secrets, in one stock container and one without
+      # the DAC bypass capabilities. They are steps of this job, with no event
+      # condition, because the image artifact is not uploaded for pull requests: a
+      # separate job would skip exactly the runs that change a CLI or adapter. They
+      # run before the artifact is saved, so a failed gate hands no image on.
+      - name: Verify OpenCode batches, permissions and runtime isolation
+        run: scripts/smoke_image.sh opencode "$AI_REVIEW_REVIEWER_TAG"
 
       - name: Verify Codex code-mode tools and execution outcomes
-        # Unconditional on PRs, including CLI pin bumps. Real no-shell CLI with its
-        # read-only repository tool server, a scripted loopback Responses provider,
-        # no secrets, --network none and default container security options.
-        # Requires the real Sol model id so code_mode_only metadata is exercised.
-        shell: bash
-        run: scripts/smoke_codex_batch_output.sh "$AI_REVIEW_REVIEWER_TAG"
+        run: scripts/smoke_image.sh codex "$AI_REVIEW_REVIEWER_TAG"
 
       - name: Verify Claude repository tools and execution outcomes
-        # Unconditional on PRs, including CLI pin bumps. Real pinned CLI and runner,
-        # a scripted loopback Messages provider, no secrets, --network none. A
-        # verified Read EACCES (uid 0 without DAC bypass capabilities) must leave
-        # the CLI's answer unadmitted; benign lookups and recovery stay usable.
-        shell: bash
-        run: scripts/smoke_claude_batch_output.sh "$AI_REVIEW_REVIEWER_TAG"
+        run: scripts/smoke_image.sh claude "$AI_REVIEW_REVIEWER_TAG"
 
       - name: Save preflighted image artifact
         if: github.event_name != 'pull_request'

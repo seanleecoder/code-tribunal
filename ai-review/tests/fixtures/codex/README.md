@@ -1,7 +1,7 @@
 # Codex exec stream captures
 
 Captured on 2026-11-16 with the real Codex 0.169.0 Termux aarch64 build,
-using `scripts/smoke_codex_batch_output.py` against a scripted loopback Responses
+using `scripts/smoke_codex.py` against a scripted loopback Responses
 provider. No paid provider was contacted. Thread IDs, timestamps, checkout paths
 and random sentinel values are replaced; event shapes, status/exit codes and
 error text are preserved. These are parser evidence, not a Linux image acceptance

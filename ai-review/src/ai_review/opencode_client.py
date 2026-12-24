@@ -57,7 +57,7 @@ _CONFIG_PERMISSIONS = [
 
 # Error states the pinned server reports for an ordinary outcome, as (type,
 # message prefix) pairs captured from real 2.4.2 sessions in the image gate
-# (scripts/smoke_opencode_batch_output.py). Every other error counts as failed.
+# (scripts/smoke_opencode.py). Every other error counts as failed.
 _BENIGN_TOOL_ERRORS = (
     # A path outside the snapshot, refused by our external_directory deny rule.
     ("permission.rejected", "Permission denied: external_directory"),

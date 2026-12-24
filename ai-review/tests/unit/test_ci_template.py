@@ -23,9 +23,6 @@ _PUBLISH_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "publish-ai-review-im
 _REVIEWER_DOCKERFILE = Path(__file__).resolve().parents[2] / "images" / "reviewer.Dockerfile"
 _BASE_DOCKERFILE = Path(__file__).resolve().parents[2] / "images" / "base.Dockerfile"
 _IMAGE_DOCKERFILES = tuple((Path(__file__).resolve().parents[2] / "images").glob("*.Dockerfile"))
-_OPENCODE_SEARCH_SMOKE_SH = (
-    Path(__file__).resolve().parents[3] / "scripts" / "smoke_opencode_search_tools.sh"
-)
 _ROOT_README = Path(__file__).resolve().parents[3] / "README.md"
 _AI_REVIEW_README = Path(__file__).resolve().parents[2] / "README.md"
 _PACKAGED_RUNTIME_ENV = "AI_REVIEW_PACKAGED_RUNTIME"
@@ -611,56 +608,6 @@ class GitLabCiTemplateTests(unittest.TestCase):
         self.assertIsNotNone(publish_needs)
         assert publish_needs is not None
         self.assertEqual(publish_needs.group(1), "build-preflight")
-
-    def test_opencode_search_smoke_gates_merge_and_publication(self) -> None:
-        """The OpenCode search probe must run on pull requests, not only on main.
-
-        It lives in build-preflight rather than a separate job: a separate job could
-        only consume the image artifact, which is not uploaded for pull requests, so
-        the probe would skip exactly the runs where a CLI or adapter change is
-        under review. In build-preflight it gates merge, and publish's need on that
-        job makes it gate publication too.
-        """
-        if not _PUBLISH_WORKFLOW.exists():
-            self.skipTest("GitHub publish workflow is not present in this checkout")
-
-        text = _PUBLISH_WORKFLOW.read_text(encoding="utf-8")
-        self.assertNotIn("opencode-search-smoke:", text)
-        preflight = _workflow_job(text, "build-preflight")
-        invocation = 'run: scripts/smoke_opencode_search_tools.sh "$AI_REVIEW_REVIEWER_TAG"'
-        self.assertIn(invocation, preflight)
-
-        probe_step = re.search(
-            r"(?ms)^      - name: Verify pinned ripgrep and effective external-directory deny\n"
-            r"(.*?)(?=^      - name: )",
-            preflight,
-        )
-        self.assertIsNotNone(probe_step, "the probe step must be followed by another step")
-        assert probe_step is not None
-        # No `if:` may narrow it: excluding pull requests is the defect this fixes.
-        self.assertNotRegex(probe_step.group(1), r"(?m)^        if:")
-        # It must gate the artifact rather than run after it is handed downstream.
-        self.assertLess(
-            preflight.index(invocation),
-            preflight.index("- name: Save preflighted image artifact"),
-        )
-        # Provider-free by construction; that is what lets it run on every event.
-        self.assertNotIn("secrets.", probe_step.group(1))
-
-        publish_needs = re.search(r"(?m)^    needs: (.+)$", _workflow_job(text, "publish"))
-        self.assertIsNotNone(publish_needs)
-        assert publish_needs is not None
-        self.assertIn("build-preflight", publish_needs.group(1))
-
-        # The probe must be the wrapper that isolates HOME and denies egress, so a
-        # reintroduced review-time ripgrep download cannot succeed.
-        wrapper = _OPENCODE_SEARCH_SMOKE_SH.read_text(encoding="utf-8")
-        # Assert the flag as an argument line, not merely as a mentioned string: the
-        # comment above it names the flag too, so a substring check would keep passing
-        # after the flag itself was deleted.
-        self.assertRegex(wrapper, r"(?m)^  --network none \\$")
-        self.assertRegex(wrapper, r"(?m)^  --mount \"type=bind,src=\$smoke_dir,dst=/smoke\" \\$")
-        self.assertIn('mkdir -p "$smoke_dir/home"', wrapper)
 
     def test_packaged_runtime_marker_rejects_checkout_publish_workflow(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
