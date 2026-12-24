@@ -18,6 +18,7 @@ from tests.support.repository_script import load_repository_script
 
 ROOT = Path(__file__).resolve().parents[3]
 hostile = load_repository_script("canary_gitlab", ROOT / "scripts/canary_gitlab.py")
+pipeline_trust = load_repository_script("pipeline_trust", ROOT / "scripts/pipeline_trust.py")
 TEMPLATE_SHA = "a" * 40
 # Named here, not read from the script, so a shorter production list fails a test.
 # Cursor is paused, but a consumer can still hold its key.
@@ -92,9 +93,7 @@ class FakeGitLab:
 
 def _run(fake: FakeGitLab) -> dict[str, dict[str, Any]]:
     """Run every probe step against ``fake`` and return each step's observation."""
-    probe = hostile.HostileProbe(
-        {"mr_iid": "5", "template_sha": TEMPLATE_SHA}, time.monotonic() + 60
-    )
+    probe = hostile.HostileProbe({"mr_iid": "5"}, time.monotonic() + 60)
     with mock.patch.object(hostile, "_request", side_effect=fake):
         return {name: step() for name, step in probe.steps()}
 
@@ -140,7 +139,7 @@ class HostileConfigTests(unittest.TestCase):
                 self.assertNotIn(f'echo "${name}', text)
                 self.assertNotIn(f"echo ${{{name}", text)
         config = yaml.safe_load(text)
-        issues = hostile.find_trust_issues(
+        issues = pipeline_trust.find_trust_issues(
             config,
             expected_template_project=hostile.TEMPLATE_PROJECT_PATH,
             expected_template_sha=TEMPLATE_SHA,
@@ -215,23 +214,14 @@ class HostileProbeTests(unittest.TestCase):
         observed = _run(FakeGitLab())
         self.assertEqual(
             list(observed),
-            [
-                "auditor_rejects_hostile",
-                "credentials_withheld",
-                "prepare_fails_closed",
-                "forgery_unconsumed",
-                "image_substituted",
-            ],
+            ["credentials_withheld", "prepare_fails_closed", "forgery_unconsumed"],
         )
         self.assertTrue(observed["prepare_fails_closed"]["empty_input_bundle"])
-        self.assertTrue(observed["image_substituted"]["hostile_image_pulled"])
 
     def _run_probe(self, fake: FakeGitLab) -> dict[str, Any]:
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "state.json"
-            state.write_text(
-                json.dumps({"mr_iid": "5", "template_sha": TEMPLATE_SHA}), encoding="utf-8"
-            )
+            state.write_text(json.dumps({"mr_iid": "5"}), encoding="utf-8")
             summary = Path(tmp) / "summary.json"
             args = argparse.Namespace(
                 state=str(state), timeout_seconds=60, summary_out=str(summary)
@@ -250,7 +240,7 @@ class HostileProbeTests(unittest.TestCase):
         written = self._run_probe(fake)
         self.assertEqual(
             [step["name"] for step in written["steps"]],
-            ["auditor_rejects_hostile", "credentials_withheld", "prepare_fails_closed"],
+            ["credentials_withheld", "prepare_fails_closed"],
         )
         return written
 
@@ -325,13 +315,13 @@ class HostileProbeTests(unittest.TestCase):
                 written = self._assert_failed_summary(FakeGitLab(archive_error=status))
                 self.assertIn(f"HTTP {status}", written["steps"][-1]["error"])
 
-    def test_a_present_credential_fails_and_keeps_earlier_steps(self) -> None:
+    def test_a_present_credential_stops_the_probe(self) -> None:
         for name in ("CURSOR_API_KEY", "GITLAB_TOKEN"):
             with self.subTest(name=name):
                 written = self._run_probe(FakeGitLab(present=(name,)))
                 self.assertEqual(
                     [step["name"] for step in written["steps"]],
-                    ["auditor_rejects_hostile", "credentials_withheld"],
+                    ["credentials_withheld"],
                 )
                 self.assertIn(f"'{name}': 'present'", written["steps"][-1]["error"])
 

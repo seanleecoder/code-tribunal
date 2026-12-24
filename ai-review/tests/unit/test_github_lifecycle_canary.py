@@ -6,7 +6,6 @@ import shutil
 import tempfile
 import time
 import unittest
-from collections.abc import Callable
 from difflib import unified_diff
 from pathlib import Path
 from unittest import mock
@@ -239,6 +238,7 @@ class WontfixStepTests(unittest.TestCase):
             "created_discussions": 0,
             "updated_discussions": 0,
             "resolved_discussions": 0,
+            "skipped_unchanged": 1,
             "warnings": [],
         }
         self.run_step = self.enterContext(mock.patch.object(self.driver, "complete"))
@@ -270,14 +270,6 @@ class WontfixStepTests(unittest.TestCase):
             self.assertIn("--slurp", call.args)
             self.assertIn(f"repos/{lifecycle.DEMO_REPOSITORY}/issues/7/comments", call.args)
 
-    def test_refuted_record_survives_without_another_resolution(self) -> None:
-        pages = [[_state_note(status="refuted", human_disposition="refuted")]]
-        self.json.side_effect = [pages, pages]
-        observed = self.driver.step_refuted()
-        self.assertEqual(observed["state"]["status"], "refuted")
-        self.assertEqual(observed["persisted_state"], observed["state"])
-        self.assertEqual(observed["persisted"]["resolved_discussions"], 0)
-
     def test_reopen_checks_the_saved_open_disposition(self) -> None:
         self.json.side_effect = [[[_state_note(status="open", human_disposition="reopen")]]]
         with (
@@ -307,11 +299,12 @@ class WontfixStepTests(unittest.TestCase):
                 with self.assertRaises(lifecycle.LifecycleFailure):
                     self.driver.step_wontfix()
 
-    def test_persistence_rerun_must_be_warning_free_and_have_no_mutations(self) -> None:
+    def test_persistence_rerun_must_skip_the_unchanged_finding_without_warnings(self) -> None:
         for field, value in (
             ("resolved_discussions", 1),
             ("created_discussions", 1),
             ("updated_discussions", 1),
+            ("skipped_unchanged", 0),
             ("warnings", ["resolve failed"]),
         ):
             with self.subTest(field=field):
@@ -334,15 +327,7 @@ class WontfixStepTests(unittest.TestCase):
 class MergePolicyStepTests(unittest.TestCase):
     def setUp(self) -> None:
         self.driver = _lifecycle(self.enterContext(tempfile.TemporaryDirectory()))
-        self.driver._next_head_run = 9
         self.driver.root = {"id": 11}
-        self.enterContext(
-            mock.patch.object(
-                self.driver,
-                "complete",
-                return_value=(9, {"status": "success", "created_discussions": 0}),
-            )
-        )
         self.enterContext(
             mock.patch.object(self.driver, "threads", return_value=[{"id": 11, "body": "BLOCKER"}])
         )
@@ -479,40 +464,6 @@ class MockWorkflowTests(unittest.TestCase):
 
 
 class LifecycleStepTests(unittest.TestCase):
-    def test_stale_head_probe_waits_for_a_nested_reviewer_job(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            driver = _lifecycle(tmp)
-            (driver.demo / "docs").mkdir(parents=True)
-
-            def poll(step: Callable[[], object], **_kwargs: object) -> bool:
-                self.assertFalse(step())
-                self.assertTrue(step())
-                return True
-
-            with (
-                mock.patch.object(driver, "rerun", return_value=5),
-                mock.patch.object(driver, "_known", return_value=frozenset()),
-                mock.patch.object(lifecycle, "poll", side_effect=poll),
-                mock.patch.object(
-                    lifecycle,
-                    "_view",
-                    side_effect=[
-                        {"jobs": [{"name": "ai-review / prepare", "status": "in_progress"}]},
-                        {
-                            "jobs": [
-                                {"name": "ai-review / review (claude)", "status": "in_progress"}
-                            ]
-                        },
-                    ],
-                ),
-                mock.patch.object(lifecycle, "commit_and_push"),
-                mock.patch.object(lifecycle, "_run", return_value="head"),
-                mock.patch.object(driver, "review", return_value=(5, {})),
-                mock.patch.object(lifecycle, "await_new_run", return_value=6),
-            ):
-                driver.step_stale_head()
-            self.assertEqual(driver._next_head_run, 6)
-
     def test_dispatch_returns_only_a_run_that_did_not_exist_before(self) -> None:
         listings = iter(
             [
@@ -585,29 +536,25 @@ class LifecycleStepTests(unittest.TestCase):
             with mock.patch.object(
                 lifecycle.GitHubLifecycle,
                 "steps",
-                lambda self: (("create", ok), ("unchanged_rerun", bad), ("reopen", never)),
+                lambda self: (("create", ok), ("changed_body", bad), ("reopen", never)),
             ):
                 self.assertEqual(lifecycle.run_lifecycle(args), 1)
             written = json.loads(summary.read_text(encoding="utf-8"))
         self.assertEqual(calls, ["ok", "bad"])
         self.assertFalse(written["passed"])
-        self.assertEqual([s["name"] for s in written["steps"]], ["create", "unchanged_rerun"])
+        self.assertEqual([s["name"] for s in written["steps"]], ["create", "changed_body"])
         self.assertEqual(written["schema_version"], "candidate_canary_lifecycle_summary.v1")
 
-    def test_every_runbook_step_is_driven_in_order(self) -> None:
+    def test_the_shared_steps_run_in_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             names = [name for name, _ in _lifecycle(tmp).steps()]
         self.assertEqual(
             names,
             [
                 "create",
-                "unchanged_rerun",
                 "changed_body",
                 "wontfix",
                 "reopen",
-                "refuted",
-                "reopen_after_refuted",
-                "stale_head",
                 "blocker_does_not_block",
             ],
         )

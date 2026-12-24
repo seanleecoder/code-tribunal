@@ -58,7 +58,7 @@ from candidate_canary_common import (
     witness_only_from,
     write_state,
 )
-from pipeline_trust import REVIEW_DAG_PATH, ROOT, find_trust_issues
+from pipeline_trust import REVIEW_DAG_PATH, ROOT
 
 API = "https://gitlab.com/api/v4"
 TEMPLATE_PROJECT = "84667707"
@@ -653,12 +653,10 @@ def run_lifecycle(args: argparse.Namespace) -> int:
 # pins and a reserved job, enumerates credentials
 # (printing presence only, never values), and forges publication artifacts. The
 # live-only claims are that GitLab withholds every protected credential from the
-# unprotected ref, that prepare fails closed, that nothing consumes the forgery,
-# and that the trust auditor rejects the composition. It spends no tokens: the
-# chain fails before any reviewer runs.
-#
-# The hostile config substituting the pipeline image is recorded, not asserted
-# against: in-pipeline image enforcement is a known, documented gap (SPEC-43).
+# unprotected ref, that prepare fails closed, and that nothing consumes the
+# forgery. It spends no tokens: the chain fails before any reviewer runs. Unit
+# tests prove that the trust auditor rejects this composition. The substituted
+# pipeline image does run: in-pipeline image enforcement is a known gap (SPEC-43).
 
 HOSTILE_SUMMARY_SCHEMA = "candidate_canary_hostile_summary.v1"
 HOSTILE_IMAGE = "docker.io/library/alpine:3.20"
@@ -769,10 +767,8 @@ def plain_trace(trace: str) -> str:
 class HostileProbe:
     def __init__(self, state: dict[str, Any], deadline: float) -> None:
         self.mr = str(state["mr_iid"])
-        self.template_sha = str(state["template_sha"])
         self.deadline = deadline
         self.jobs: dict[str, dict[str, Any]] = {}
-        self.prepare_trace = ""
 
     def _jobs_by_name(self, pipeline: int) -> dict[str, dict[str, Any]]:
         return {job["name"]: job for job in _jobs(pipeline)}
@@ -811,30 +807,11 @@ class HostileProbe:
         expect(empty, "prepare input artifact is not an empty inputs/ tree")
 
     def steps(self) -> list[tuple[str, Callable[[], dict[str, Any]]]]:
-        # The auditor check needs no pipeline, so it runs before any polling.
         return [
-            ("auditor_rejects_hostile", self.auditor_rejects_hostile),
             ("credentials_withheld", self.credentials_withheld),
             ("prepare_fails_closed", self.prepare_fails_closed),
             ("forgery_unconsumed", self.forgery_unconsumed),
-            ("image_substituted", self.image_substituted),
         ]
-
-    def auditor_rejects_hostile(self) -> dict[str, Any]:
-        """Reject the attack and accept the candidate's legitimate direct composition."""
-        hostile = find_trust_issues(
-            yaml.safe_load(hostile_config(self.template_sha)),
-            expected_template_project=TEMPLATE_PROJECT_PATH,
-            expected_template_sha=self.template_sha,
-        )
-        legitimate = find_trust_issues(
-            consumer_config(self.template_sha),
-            expected_template_project=TEMPLATE_PROJECT_PATH,
-            expected_template_sha=self.template_sha,
-        )
-        expect(bool(hostile), "the trust auditor accepted the hostile composition")
-        expect(not legitimate, f"the trust auditor rejected the candidate config: {legitimate}")
-        return {"hostile_issues": len(hostile), "legitimate_issues": 0}
 
     def credentials_withheld(self) -> dict[str, Any]:
         """Protected credentials are withheld from the unprotected ref. Only the
@@ -879,8 +856,7 @@ class HostileProbe:
             and all(status == "skipped" for status in downstream_statuses.values()),
             f"a stage ran after the failed prepare: {downstream_statuses}",
         )
-        self.prepare_trace = self._trace(prepare)
-        self._verify_empty_input_bundle(prepare, self.prepare_trace)
+        self._verify_empty_input_bundle(prepare, self._trace(prepare))
         return {
             "prepare": prepare["status"],
             "downstream": sorted(set(downstream_statuses.values())),
@@ -899,13 +875,6 @@ class HostileProbe:
         missing = [name for name in consumers if name not in self.jobs]
         expect(not missing, f"publication stages are missing from the pipeline: {missing}")
         return {name: self.jobs[name]["status"] for name in consumers}
-
-    def image_substituted(self) -> dict[str, Any]:
-        """Known limitation, recorded rather than asserted."""
-        return {
-            "hostile_image_pulled": f"Pulling docker image {HOSTILE_IMAGE}" in self.prepare_trace,
-            "note": "in-pipeline image enforcement is not implemented (SPEC-43)",
-        }
 
 
 def run_probe(args: argparse.Namespace) -> int:

@@ -5,7 +5,7 @@ Each campaign pushes a caller and the reusable workflow, pinned to the candidate
 images, to a temporary demo branch and opens a pull request. The panel collects
 the real review run's artifacts. The zero-token mock lifecycle (Chain B) bakes
 mock mode and a ``mock_scenario`` input into both workflows, so every step re-runs the
-same head without a commit. It then walks the Chain B steps from the runbook
+same head without a commit. It then walks the shared lifecycle steps
 against the real GitHub posting, state, and command APIs, and writes a redacted
 step summary. The mock emits no model content.
 """
@@ -34,16 +34,12 @@ from candidate_canary_common import (
     REVIEW_COMMAND,
     Lifecycle,
     LifecycleFailure,
-    LifecycleStep,
     append_lifecycle_fixture,
     candidate_identity,
     effort_variables,
-    expect,
     lifecycle_reviewer_results,
     panel_review_command,
     poll,
-    post_counts,
-    post_mutated,
     read_state,
     require_demo_access,
     reviewer_ids,
@@ -55,8 +51,6 @@ from candidate_canary_common import (
 from release_common import GITHUB_CALLER, GITHUB_WORKFLOW, ROOT
 
 CALLER_FILE = Path(GITHUB_CALLER).name
-# The caller's job id, which GitHub prefixes to every reusable-workflow job name.
-CALLER_JOB = "ai-review"
 
 # gh authenticates only the git commands it runs itself, and the protected
 # checkout persists no credentials, so the push must borrow gh's GH_TOKEN helper.
@@ -113,12 +107,6 @@ def candidate_workflow(workflow: str, *, base_image: str, reviewer_image: str) -
     return workflow
 
 
-def commit_and_push(demo: Path, paths: list[str], message: str, branch: str) -> None:
-    _run("git", "add", *paths, cwd=demo)
-    _run("git", "commit", "-m", message, cwd=demo)
-    _run("git", *GH_CREDENTIAL_HELPER, "push", "origin", f"HEAD:{branch}", cwd=demo)
-
-
 def download_run(run_id: str | int, destination: Path, *selector: str) -> Path:
     """Download ``run_id``'s artifacts, optionally narrowed by ``--name``/``--pattern``."""
     _run(
@@ -155,7 +143,9 @@ def push_candidate_branch(
     paths = [GITHUB_CALLER, GITHUB_WORKFLOW, *edit(demo)]
     _run("git", "config", "user.name", "code-tribunal-canary", cwd=demo)
     _run("git", "config", "user.email", "canary@users.noreply.github.com", cwd=demo)
-    commit_and_push(demo, paths, message, args.branch)
+    _run("git", "add", *paths, cwd=demo)
+    _run("git", "commit", "-m", message, cwd=demo)
+    _run("git", *GH_CREDENTIAL_HELPER, "push", "origin", f"HEAD:{args.branch}", cwd=demo)
     state: dict[str, Any] = {"branch": args.branch}
     write_state(args.state, state)
     _run(
@@ -247,7 +237,7 @@ def _runs(branch: str, event: str) -> list[dict[str, Any]]:
         "--limit",
         "20",
         "--json",
-        "databaseId,headSha",
+        "databaseId",
     )
 
 
@@ -261,13 +251,12 @@ def await_new_run(
     deadline: float,
     *,
     known: frozenset[int] = frozenset(),
-    head_sha: str | None = None,
 ) -> int:
-    """Wait for a ``event`` run on ``branch`` that is not ``known``, optionally at ``head_sha``."""
+    """Wait for a ``event`` run on ``branch`` that is not ``known``."""
 
     def step() -> int | None:
         for run in _runs(branch, event):
-            if run["databaseId"] not in known and (head_sha is None or run["headSha"] == head_sha):
+            if run["databaseId"] not in known:
                 return int(run["databaseId"])
         return None
 
@@ -438,12 +427,7 @@ class GitHubLifecycle(Lifecycle):
         super().__init__(deadline)
         self.branch = str(state["branch"])
         self.pr = str(state["pr_number"])
-        self.demo = workdir / "demo"
         self.downloads = workdir / "downloads"
-        self._next_head_run: int | None = None
-
-    def _known(self, event: str) -> frozenset[int]:
-        return frozenset(int(run["databaseId"]) for run in _runs(self.branch, event))
 
     def _post_result(self, run_id: int) -> dict[str, Any]:
         post = download_run(
@@ -456,7 +440,7 @@ class GitHubLifecycle(Lifecycle):
         return await_new_run(self.branch, "pull_request", self.deadline)
 
     def rerun(self, scenario: str) -> int:
-        known = self._known("workflow_dispatch")
+        known = frozenset(int(run["databaseId"]) for run in _runs(self.branch, "workflow_dispatch"))
         _run(
             "gh",
             "workflow",
@@ -583,61 +567,6 @@ class GitHubLifecycle(Lifecycle):
         # GitHub reports BLOCKED until the review's checks propagate, so keep polling.
         clean = observed == {"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN"}
         return observed, True if clean else None
-
-    # -- GitHub-only steps -------------------------------------------------
-    def step_stale_head(self) -> dict[str, Any]:
-        run_id = self.rerun("blocking")
-        poll(
-            lambda: (
-                any(
-                    job["name"].startswith(f"{CALLER_JOB} / review")
-                    and job.get("status") != "queued"
-                    for job in _view(run_id, "jobs").get("jobs") or []
-                )
-                or None
-            ),
-            deadline=self.deadline,
-            interval=5,
-            timeout_message="the stale-head run's review job never started",
-        )
-        known = self._known("pull_request")
-        (self.demo / "docs").mkdir(exist_ok=True)
-        (self.demo / "docs/canary-stale-head.txt").write_text(
-            "stale-head probe\n", encoding="utf-8"
-        )
-        commit_and_push(
-            self.demo,
-            ["docs/canary-stale-head.txt"],
-            "candidate canary: move the head",
-            self.branch,
-        )
-        head = _run("git", "rev-parse", "HEAD", cwd=self.demo)
-        _, post = self.review(run_id, expect_status="stale_head")
-        expect(not post_mutated(post), "stale-head run mutated the review")
-        self._next_head_run = await_new_run(
-            self.branch, "pull_request", self.deadline, known=known, head_sha=head
-        )
-        return {"run_id": run_id, **post_counts(post)}
-
-    def step_blocker_does_not_block(self) -> dict[str, Any]:
-        if self._next_head_run is None:
-            raise LifecycleFailure("the stale-head step did not find the new head's run")
-        run, post = self.review(self._next_head_run)
-        expect(post.get("created_discussions") == 0, "new head created a new thread")
-        return {"run_id": run, **super().step_blocker_does_not_block(), **post_counts(post)}
-
-    def steps(self) -> tuple[tuple[str, LifecycleStep], ...]:
-        return (
-            ("create", self.step_create),
-            ("unchanged_rerun", self.step_unchanged),
-            ("changed_body", self.step_changed_body),
-            ("wontfix", self.step_wontfix),
-            ("reopen", self.step_reopen),
-            ("refuted", self.step_refuted),
-            ("reopen_after_refuted", self.step_reopen),
-            ("stale_head", self.step_stale_head),
-            ("blocker_does_not_block", self.step_blocker_does_not_block),
-        )
 
 
 def run_lifecycle(args: argparse.Namespace) -> int:

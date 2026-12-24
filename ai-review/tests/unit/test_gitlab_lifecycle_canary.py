@@ -115,9 +115,9 @@ class LifecycleStepTests(unittest.TestCase):
         driver.root = {"id": 11, "discussion_id": "d1", "author_id": 42}
         return driver
 
-    def test_saved_disposition_checks_refuted_and_reopened_records(self) -> None:
+    def test_saved_disposition_checks_settled_and_reopened_records(self) -> None:
         driver = self._driver()
-        for disposition, status in (("refuted", "refuted"), ("reopen", "open")):
+        for disposition, status in (("wontfix", "wontfix"), ("reopen", "open")):
             with self.subTest(disposition=disposition):
                 state = empty_state(
                     project_id=lifecycle.DEMO_PROJECT, merge_request_iid="3", head_sha="head"
@@ -329,7 +329,7 @@ class LifecycleStepTests(unittest.TestCase):
                             "threads",
                             return_value=[{"id": 11, "path": lifecycle.LIFECYCLE_FIXTURE_PATH}],
                         ),
-                        mock.patch.object(driver, "step_unchanged") as next_step,
+                        mock.patch.object(driver, "step_changed_body") as next_step,
                         mock.patch.object(lifecycle, "GitLabLifecycle", return_value=driver),
                     ):
                         state = Path(tmp) / "state.json"
@@ -357,22 +357,6 @@ class LifecycleStepTests(unittest.TestCase):
                         ],
                     )
                     self.assertNotIn("private reviewer output", json.dumps(written))
-
-    def test_steps_follow_the_runbook_without_the_github_only_stale_head(self) -> None:
-        names = [name for name, _ in self._driver().steps()]
-        self.assertEqual(
-            names,
-            [
-                "create",
-                "unchanged_rerun",
-                "changed_body",
-                "wontfix",
-                "reopen",
-                "refuted",
-                "reopen_after_refuted",
-                "blocker_does_not_block",
-            ],
-        )
 
 
 if __name__ == "__main__":

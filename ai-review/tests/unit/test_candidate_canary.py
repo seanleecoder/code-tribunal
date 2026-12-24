@@ -31,6 +31,7 @@ IDENTITY_VALIDATOR = ROOT / "scripts" / "validate_candidate_identity.py"
 GITHUB_ORCHESTRATOR = ROOT / "scripts" / "canary_github.py"
 GITLAB_ORCHESTRATOR = ROOT / "scripts" / "canary_gitlab.py"
 CANARY_CLI = ROOT / "scripts" / "canary.py"
+pipeline_trust = load_repository_script("pipeline_trust", ROOT / "scripts" / "pipeline_trust.py")
 
 
 class CandidateCanaryWorkflowTests(unittest.TestCase):
@@ -1038,7 +1039,7 @@ class CandidateCanaryCleanupTests(unittest.TestCase):
             {key: value for key, value in example.items() if key != "include"},
         )
         self.assertEqual(
-            self.gitlab.find_trust_issues(
+            pipeline_trust.find_trust_issues(
                 config,
                 expected_template_project=self.gitlab.TEMPLATE_PROJECT_PATH,
                 expected_template_sha="d" * 40,
