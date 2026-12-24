@@ -9,7 +9,7 @@ from .canonical import canonical_json_text
 from .config import ReviewConfig
 from .outcomes import load_outcomes
 from .reviewers import trusted_runtime_root
-from .schema import batch_usable, load_json_file, validate_instance
+from .schema import batch_usable, load_json_file
 
 
 class PromptRenderError(ValueError):
@@ -163,7 +163,7 @@ def build_pooled_findings(
                 },
             }
         )
-    pool = {
+    return {
         "schema_version": "pooled_findings.v2",
         "run_id": manifest["run_id"],
         "critic": critic,
@@ -172,8 +172,6 @@ def build_pooled_findings(
         "source_finding_ids": mapping,
         "findings": findings,
     }
-    validate_instance(pool, "pooled_findings.schema.json")
-    return pool
 
 
 def render_critique_prompt(

@@ -62,28 +62,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The image's own curated smoke suite, invoked BY MODULE NAME with no mount.
-          # The checkout pytest suite is the authoritative product test suite and runs
-          # in its own job; rerunning it here against a bind mount coupled image
-          # publication to checkout test layout and proved nothing that job did not.
-          #
-          # A missing package fails invocation by module name. Each scope loads its
-          # unittest module and rejects failed loading or zero collected tests.
-          # Resource checks also verify the non-Python files the runtime needs.
-          #
-          # This scope also asserts the image's own packaged fixtures at the exact
-          # paths the reviewer preflight resolves --diff/--repo from, which used to be
-          # inline `test -f` / `test -d` shell here.
-          #
-          # --read-only --tmpfs /tmp is part of what is under test: the suite asserts
-          # that the runtime root is read-only and the temp mount is writable, which is
-          # the arrangement every review job runs under.
-          #
-          # compileall runs in the same container rather than a second one with the
-          # same flags: the build already compiled this tree, so this only re-proves
-          # it under --read-only, which does not need a container start of its own.
-          docker run --rm --workdir /tmp --read-only --tmpfs /tmp "$AI_REVIEW_BASE_TAG" \
-            sh -euc 'python -m ai_review_smoke base && python -m compileall -q /opt/ai-review/src'
+          scripts/smoke_image.sh base "$AI_REVIEW_BASE_TAG"
           # Run this as early as possible because the complete checkout validator
           # intentionally requires a pristine workspace, including ignored files.
           # The default checkout ref must resolve to GITHUB_SHA; update the expected
@@ -145,23 +124,7 @@ jobs:
             .
 
       - name: Preflight reviewer image
-        shell: bash
-        run: |
-          set -euo pipefail
-          # The reviewer scope of the image's own packaged smoke suite, again invoked
-          # by module name. It replaces the inline mock-review shell that used to live
-          # here and covers two properties that shell did not: the critique stage, and
-          # a panel taken from the registry's active seats.
-          #
-          # These cases are a separate scope from `base` because they need the pinned
-          # CLIs, which only the reviewer tag has — one suite run against one tag
-          # cannot cover both, and a skip would be indistinguishable from a check that
-          # quietly stopped running.
-          #
-          # HOME is on the writable tmpfs so a CLI that wants a home directory does not
-          # depend on the image user's read-only one.
-          docker run --rm --workdir /tmp --read-only --tmpfs /tmp --env HOME=/tmp \
-            "$AI_REVIEW_REVIEWER_TAG" python -m ai_review_smoke reviewer
+        run: scripts/smoke_image.sh reviewer "$AI_REVIEW_REVIEWER_TAG"
 
       # Image gates: each real pinned CLI runs against a scripted loopback provider
       # with --network none and no secrets, in one stock container and one without

@@ -11,7 +11,7 @@ SCOPE ?= base
 RUFF_PATHS := $(AI_REVIEW_ROOT)/src $(AI_REVIEW_ROOT)/tests scripts
 PYTEST_ARGS := $(AI_REVIEW_ROOT)/tests --cov=ai_review --cov-report=term-missing
 
-.PHONY: quality test packaged-smoke lint typecheck supply-chain workflow-pins \
+.PHONY: quality test lint typecheck supply-chain workflow-pins \
 	docs-check demo-preflight release-check \
 	update-golden review-local consensus-local validate-local
 
@@ -22,15 +22,6 @@ docs-check:
 
 test:
 	PYTHONPATH=$(PYTHONPATH) "$(PYTHON)" -m pytest $(PYTEST_ARGS)
-
-# The curated packaged-runtime smoke suite that ships in the images, run by module
-# name exactly as the image preflight invokes it. Not part of `make quality`: the
-# checkout pytest suite above is the authoritative product test suite, and this
-# asserts properties of the packaged runtime instead. SCOPE selects which image
-# tag's properties to run (base or reviewer); the reviewer scope needs the pinned
-# CLIs, so it is fully green only inside the reviewer image.
-packaged-smoke:
-	PYTHONPATH=$(PYTHONPATH) "$(PYTHON)" -m ai_review_smoke $(SCOPE)
 
 lint:
 	"$(PYTHON)" scripts/check_dev_tools.py ruff

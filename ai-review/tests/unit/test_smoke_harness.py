@@ -17,17 +17,20 @@ from tests.support.repository_script import load_repository_script
 
 ROOT = Path(__file__).resolve().parents[3]
 harness = load_repository_script("smoke_harness", ROOT / "scripts/smoke_harness.py")
-SEATS = ("claude", "codex", "opencode")
+GATES = {
+    "base": "BASE",
+    **dict.fromkeys(("reviewer", "claude", "codex", "opencode"), "REVIEWER"),
+}
 
 
-@pytest.mark.parametrize("seat", SEATS)
-def test_each_gate_is_unconditional_and_precedes_image_save(seat: str) -> None:
+@pytest.mark.parametrize("suite,image", GATES.items())
+def test_each_gate_is_unconditional_and_precedes_image_save(suite: str, image: str) -> None:
     # In build-preflight a gate blocks merge as well as publication, which needs
     # that job. Excluding pull requests would skip the runs that change a CLI.
     path = ROOT / ".github/workflows/publish-ai-review-images.yml"
     steps = yaml.safe_load(path.read_text())["jobs"]["build-preflight"]["steps"]
-    command = f'scripts/smoke_image.sh {seat} "$AI_REVIEW_REVIEWER_TAG"'
-    (gate,) = [step for step in steps if step.get("run") == command]
+    command = f'scripts/smoke_image.sh {suite} "$AI_REVIEW_{image}_TAG"'
+    (gate,) = [step for step in steps if command in step.get("run", "").splitlines()]
     save = next(step for step in steps if step.get("name") == "Save preflighted image artifact")
     assert "if" not in gate and "continue-on-error" not in gate and "env" not in gate
     assert steps.index(gate) < steps.index(save)
@@ -39,15 +42,16 @@ def test_wrapper_isolates_every_run_and_drops_only_the_dac_capabilities() -> Non
     assert wrapper.count("docker run") == 1 and "    --network none \\\n" in wrapper
     # A writable host bind mount would leave root-owned files under rootful Docker.
     mounts = [line for line in wrapper.splitlines() if "type=bind" in line]
-    assert len(mounts) == 2
-    assert all(line.rstrip(" \\").endswith('readonly"') for line in mounts)
+    assert len(mounts) == 3
+    assert all(line.rstrip(" \\").endswith(',readonly"') for line in mounts)
     for flag in ("--cap-add", "--privileged", "--security-opt", "--volume"):
         assert flag not in wrapper
-    assert "run_profile stock || status=1\n" in wrapper
-    faults = "run_profile faults --cap-drop DAC_OVERRIDE --cap-drop DAC_READ_SEARCH || status=1\n"
+    faults = '"$suite" faults --cap-drop DAC_OVERRIDE --cap-drop DAC_READ_SEARCH || status=1\n'
     assert faults in wrapper
     assert re.findall(r"--cap-drop (\w+)", wrapper) == ["DAC_OVERRIDE", "DAC_READ_SEARCH"]
-    assert wrapper.endswith('exit "$status"\n')
+    # Only the packaged checks run on a read-only root: a CLI case replaces a binary.
+    assert wrapper.count('run_profile packaged "$suite" --read-only --tmpfs /tmp') == 1
+    assert wrapper.count("--read-only") == 1
 
 
 @pytest.mark.parametrize("arguments", [[], ["claude"], ["cursor", "image"], ["claude", "a", "b"]])
@@ -76,6 +80,27 @@ def test_wrapper_runs_both_profiles_and_reports_either_failure(
     )
     assert log.read_text().split() == ["stock", "faults"]
     assert result.returncode == int(bool(stock or faults))
+
+
+@pytest.mark.parametrize("suite", ["base", "reviewer"])
+def test_wrapper_runs_the_packaged_checks_once_with_an_existing_fixture_mount(
+    tmp_path: Path, suite: str
+) -> None:
+    shell = shutil.which("sh")
+    log = tmp_path / "log"
+    docker = tmp_path / "docker"
+    docker.write_text(f'#!{shell}\nprintf "%s\\n" "$@" >> {log}\nexit 3\n')
+    docker.chmod(0o755)
+    result = subprocess.run(
+        [shell, str(ROOT / "scripts/smoke_image.sh"), suite, "image"],
+        env={"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+        check=False,
+    )
+    arguments = log.read_text().splitlines()
+    assert result.returncode == 3 and arguments.count("run") == 1
+    assert arguments[-3:] == ["/probe/smoke_packaged.py", "--profile", suite]
+    sources = re.findall(r"(?m)^type=bind,src=(.+?),dst=", log.read_text())
+    assert len(sources) == 3 and all(Path(source).exists() for source in sources)
 
 
 def _results(output: str) -> list[dict]:

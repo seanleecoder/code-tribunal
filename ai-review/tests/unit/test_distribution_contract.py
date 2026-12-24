@@ -74,7 +74,7 @@ class RepositoryDistributionContractTests(unittest.TestCase):
         self.assertNotIn("COPY ai-review/src /opt/ai-review/src", dockerfile)
 
     def test_container_copies_only_the_runtime_tree(self) -> None:
-        """Every COPY source is allowlisted, so repository tooling stays out (N20).
+        """Every COPY source is allowlisted, so test code and tooling stay out (N20).
 
         Build-only inputs such as the pin files are bind-mounted into the RUN that
         reads them, and the preflight drivers are mounted by their wrappers.
@@ -91,8 +91,6 @@ class RepositoryDistributionContractTests(unittest.TestCase):
                 "ai-review/rules",
                 "ai-review/schemas",
                 "ai-review/src/ai_review",
-                "ai-review/tests/fixtures",
-                "ai-review/src/ai_review_smoke",
             ],
         )
 
@@ -124,110 +122,6 @@ class RepositoryDistributionContractTests(unittest.TestCase):
         for path in texts:
             self.assertTrue(path.read_text(encoding="utf-8").strip(), f"{path} is empty")
 
-    def test_container_ships_fixtures_and_only_the_packaged_smoke_suite(self) -> None:
-        """The product test suite never ships; exactly one test-shaped thing does.
-
-        Two things the image needs are not the checkout suite. The fixtures are
-        required: the reviewer preflight runs `docker run --read-only` with no mount
-        and resolves `--diff`/`--repo` from `/opt/ai-review/tests/fixtures`. The
-        packaged smoke suite is required too, and shipping it is the deliberate,
-        narrow exception (SPEC-58) that restores the build-time guarantee the removed
-        executed-test floor was compensating for -- `COPY` fails on a missing path, so
-        a renamed or deleted suite fails the build instead of passing vacuously.
-
-        Everything else about the original contract stands, and this test is what
-        keeps the exception narrow rather than letting it be read as permission. The
-        rationale is that a production image processing untrusted diffs and model
-        output carries no product test code, so the allowance is enumerated: exactly
-        the one packaged-suite path, nothing under `ai-review/tests` beyond fixtures,
-        and no `test_*.py` module from the checkout suite. A revert to copying the
-        whole tree still fails here.
-        """
-        dockerfile = _BASE_DOCKERFILE.read_text(encoding="utf-8")
-
-        self.assertIn("COPY ai-review/tests/fixtures /opt/ai-review/tests/fixtures", dockerfile)
-        self.assertIn(
-            "COPY ai-review/src/ai_review_smoke /opt/ai-review/src/ai_review_smoke",
-            dockerfile,
-        )
-        self.assertNotIn("COPY ai-review/tests /opt/ai-review/tests", dockerfile)
-
-        # Enumerate what may be copied out of the test tree, so a new COPY has to be
-        # justified here rather than inherited from a substring that happens not to
-        # match one of the assertions above.
-        copied_from_tests = re.findall(r"(?m)^COPY\s+(ai-review/tests\S*)\s", dockerfile)
-        self.assertEqual(copied_from_tests, ["ai-review/tests/fixtures"])
-
-        # The smoke suite is the only permitted `src/` copy besides the runtime
-        # package, and it is a whole-package copy of stdlib-only code, not a route
-        # for pulling in checkout test modules.
-        copied_from_src = re.findall(r"(?m)^COPY\s+(ai-review/src/\S*)\s", dockerfile)
-        self.assertEqual(
-            sorted(copied_from_src),
-            ["ai-review/src/ai_review", "ai-review/src/ai_review_smoke"],
-        )
-
-        # The suite must not run inside the image build either: that is what coupled
-        # test-code changes to image identity, and on GitLab it was the only thing
-        # gating the push. The packaged suite runs at preflight, never here.
-        self.assertNotIn("unittest discover", dockerfile)
-        self.assertNotIn("ai_review_smoke base", dockerfile)
-        self.assertNotIn("ai_review_smoke reviewer", dockerfile)
-
-    def test_preflight_invokes_the_packaged_smoke_suite_by_module_name(self) -> None:
-        """Both tags run the image's own suite, by name, with no mount.
-
-        Invocation by module name is load-bearing rather than stylistic: discovery
-        against a bind mount could pass having collected nothing, because `docker run
-        -v` silently creates an empty directory when the host path is missing or
-        renamed and `unittest discover` exits 0 on zero collection. `python -m` on an
-        absent package raises `ModuleNotFoundError` and exits non-zero instead.
-
-        Both scopes must appear. The properties split across the two tags -- the
-        reviewer cases need the pinned CLIs only the reviewer image has -- so a single
-        run against one tag would silently cover half of them.
-        """
-        workflow = self._publish_workflow()
-
-        self.assertIn("python -m ai_review_smoke base", workflow)
-        self.assertIn("python -m ai_review_smoke reviewer", workflow)
-        # The checkout suite is no longer rerun in the image, and nothing mounts it.
-        self.assertNotIn("unittest discover", workflow)
-        self.assertNotIn("/opt/ai-review/tests:ro", workflow)
-
-    # Two cases lived here covering the release hash groups: that fixture
-    # enumeration used `git ls-files` rather than an unfiltered walk, and that the
-    # fixture list was resolved against the root under validation instead of frozen
-    # into HASH_GROUPS at import. Both went with the hash groups themselves --
-    # `runtime_source` already commits to those bytes.
-
-    def test_packaged_smoke_suite_verifies_the_images_own_fixtures(self) -> None:
-        """The fixtures still ship, and the suite still asserts the exact paths.
-
-        The overlay this used to guard against is gone with the bind mount, but the
-        property it protected is not: the reviewer preflight resolves `--diff` and
-        `--repo` from `/opt/ai-review/tests/fixtures` with no mount, so a fixture
-        missing from the image breaks image publication and nothing in the checkout
-        suite can see it. The assertion moved from inline `test -f` / `test -d` shell
-        into the packaged suite, which reads this fixture inventory.
-        """
-        from ai_review_smoke import manifest as smoke_manifest
-
-        self.assertEqual(
-            smoke_manifest.PACKAGED_FIXTURES,
-            (
-                ("tests/fixtures/diffs/simple.diff", "file"),
-                ("tests/fixtures/repos/simple", "directory"),
-            ),
-        )
-        for relative, kind in smoke_manifest.PACKAGED_FIXTURES:
-            target = _AI_REVIEW_ROOT / relative
-            with self.subTest(path=relative):
-                self.assertTrue(
-                    target.is_file() if kind == "file" else target.is_dir(),
-                    f"{relative} must exist to be shipped into the image",
-                )
-
     def test_generated_artifacts_are_excluded_from_git_and_container_contexts(self) -> None:
         root_only = {"build/", "dist/", ".coverage"}
         any_depth = {"*.egg-info/", "__pycache__/", "*.py[cod]"}
@@ -238,21 +132,6 @@ class RepositoryDistributionContractTests(unittest.TestCase):
         # .dockerignore patterns anchor at the context root, unlike .gitignore, so
         # artifacts that appear beside nested sources need an explicit **/ prefix.
         self.assertLessEqual(root_only | {f"**/{p}" for p in any_depth}, set(dockerignore))
-
-    def test_packaged_smoke_cli_modules_are_part_of_the_package(self) -> None:
-        """Declared CLI entry points must remain packaged modules."""
-        from ai_review_smoke import manifest as smoke_manifest
-
-        package_root = _AI_REVIEW_ROOT / "src" / "ai_review"
-        actual: set[str] = set()
-        for source in package_root.rglob("*.py"):
-            parts = list(source.relative_to(package_root.parent).with_suffix("").parts)
-            if parts[-1] == "__init__":
-                parts.pop()
-            actual.add(".".join(parts))
-
-        self.assertIn("ai_review.post", actual)
-        self.assertLessEqual(set(smoke_manifest.CLI_MODULES), actual)
 
     def test_no_merge_gate_remains_in_the_runtime_or_its_schemas(self) -> None:
         """The gate is deleted, not disabled. Nothing may still name it.

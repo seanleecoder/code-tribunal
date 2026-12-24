@@ -13,11 +13,8 @@ target-version = "py314"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
-# ai_review_smoke is the packaged-runtime smoke suite that ships in the images
-# (SPEC-58). It is checked here, under the same strictness as the runtime package,
-# because a mistake in it fails an image publication rather than a test run.
 [tool.mypy]
 python_version = "3.14"
-packages = ["ai_review", "ai_review_smoke"]
+packages = ["ai_review"]
 mypy_path = "ai-review/src"
 strict = true
