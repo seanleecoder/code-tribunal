@@ -220,7 +220,7 @@ fork-based variant.
 
 ## Carried coverage gaps
 
-Reviewed for 4.0.0 on 2026-12-23: the gaps below remain.
+Reviewed for 5.0.0 on 2026-12-24: the gaps below remain.
 
 Live-coverage paths no run has exercised yet. The release pull-request checklist's
 **Known limitations** item keeps this table current. Claim limits that no live run
@@ -230,7 +230,7 @@ the [security model](../SECURITY_MODEL.md).
 | Gap | Why it is unproven | How to close it |
 |---|---|---|
 | GitLab fork-based merge request | the hostile probe uses an unprotected in-project branch | run the [hostile-MR checklist](#gitlab-hostile-mr-checklist) from a fork |
-| GitLab source snapshots on web/API, merged results, merge trains, stale queued inputs, inherited caches and runner LFS/submodule setup | regression tests cover local source materialization and rejection, but no live run has exercised these modes; the demo forbids pipeline variables, including a supplied MR IID | retain the demo's variable restriction; record these gaps until separately authorized evidence covers the modes. The 4.0.0 panel and lifecycle campaigns cover only the detached-MR path |
+| GitLab source snapshots on web/API, merged results, merge trains, stale queued inputs, inherited caches and runner LFS/submodule setup | regression tests cover local source materialization and rejection, but no live run has exercised these modes; the demo forbids pipeline variables, including a supplied MR IID | retain the demo's variable restriction; record these gaps until separately authorized evidence covers the modes. The 5.0.0 panel and lifecycle campaigns cover only the detached-MR path |
 | Paths the uniform mock cannot reach: below-quorum FYI, the inline-unmappable summary fallback, a noise-demoted FYI entry (SPEC-67) | the mock emits identical, always-anchorable findings on every seat and no critiques | per-seat, unmappable-anchor and noise-voting mock scenarios; regression tests cover all three meanwhile |
 | Invalid-location finding loss | location rejection is regression-covered; the summary's run details post each job's dropped and cap-omitted counts (SPEC-66), but no live run has produced a loss | a mock scenario with an invalid location beside a valid finding |
 | Platform-visible re-anchoring of a moved comment | updating a comment rewrites its body, not its diff position; context-based thread identity continuity is regression-covered; existing platform positions do not move | an optional live push that moves the anchored line |

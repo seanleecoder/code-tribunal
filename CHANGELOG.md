@@ -8,6 +8,8 @@ versioning. Entries before 3.0.0 are in the
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-24
+
 ### Removed
 
 - **Breaking:** the Cursor reviewer, which 4.0.0 paused, is retired. `reviewers.cursor`,
@@ -56,7 +58,8 @@ smaller Rust and JavaScript libraries inside the CLIs are not listed. Claude Cod
 is proprietary and ships unmodified under Anthropic's own terms.
 
 GitLab source snapshots are live-tested only on detached merge request pipelines.
-The other [carried live-coverage gaps](docs/evidence/RUNBOOK.md#carried-coverage-gaps)
+This release's canary is panel, lifecycle and hostile. The other
+[carried live-coverage gaps](docs/evidence/RUNBOOK.md#carried-coverage-gaps)
 remain, including fork-based platform checks.
 
 ## [4.0.0] - 2026-12-23
