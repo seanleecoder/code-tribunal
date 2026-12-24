@@ -13,7 +13,7 @@ from unittest import mock
 import yaml
 from ai_review.memory import empty_state, encode_state_note, normalize_state_record
 from ai_review.mock_reviewer import review_batch
-from ai_review.reviewers import ACTIVE_REVIEWERS, PAUSED_REVIEWERS
+from ai_review.reviewers import REVIEWERS
 from ai_review.schema import finalize_finding_batch
 
 from tests.support.canary_fixture import DEMO_ACCESS_SOURCE
@@ -72,7 +72,7 @@ def _review_artifacts(root: Path) -> None:
     root.mkdir(parents=True)
     (root / "mr.diff").write_text(diff, encoding="utf-8")
     with mock.patch.dict("os.environ", {"AI_REVIEW_MOCK_SCENARIO": "blocking"}):
-        for reviewer in ACTIVE_REVIEWERS:
+        for reviewer in REVIEWERS:
             batch = finalize_finding_batch(
                 review_batch(reviewer, root),
                 reviewer=reviewer,
@@ -122,31 +122,11 @@ class CreateStepTests(unittest.TestCase):
 
     def test_complete_successful_panel_records_status_and_counts(self) -> None:
         observed = self.driver.step_create()
-        self.assertEqual(set(observed["reviewers"]), set(ACTIVE_REVIEWERS))
+        self.assertEqual(set(observed["reviewers"]), set(REVIEWERS))
         for seat in observed["reviewers"].values():
             self.assertEqual(seat["adapter_status"], "success")
             self.assertEqual(seat["raw_finding_count"], 1)
             self.assertEqual(seat["accepted_finding_count"], 1)
-
-    def test_paused_seat_artifact_is_accepted_only_when_skipped(self) -> None:
-        """The templates still run a job for a paused seat, which writes ``skipped``."""
-        for reviewer in PAUSED_REVIEWERS:
-            path = self._path("findings", reviewer)
-            path.parent.mkdir(parents=True)
-            success = json.loads(self._path("findings").read_text(encoding="utf-8"))
-            success["reviewer"] = reviewer
-            skipped = success | {
-                "adapter_status": "skipped",
-                "raw_finding_count": 0,
-                "findings": [],
-            }
-            path.write_text(json.dumps(skipped), encoding="utf-8")
-            self.assertEqual(set(self.driver.step_create()["reviewers"]), set(ACTIVE_REVIEWERS))
-            for bad in (success, skipped | {"reviewer": "codex"}):
-                with self.subTest(reviewer=reviewer, bad=bad["adapter_status"]):
-                    path.write_text(json.dumps(bad), encoding="utf-8")
-                    with self.assertRaises(lifecycle.StepFailure):
-                        self.driver.step_create()
 
     def test_failed_or_skipped_empty_batch_never_certifies_coverage(self) -> None:
         for status in ("model_error", "skipped"):

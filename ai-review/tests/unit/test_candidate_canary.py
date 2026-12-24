@@ -19,7 +19,7 @@ from unittest import mock
 
 import yaml
 from ai_review.canary_repo_read import WITNESS_DIR, WITNESSED_REVIEWERS, witness_path
-from ai_review.reviewers import ACTIVE_REVIEWERS, REVIEWERS
+from ai_review.reviewers import REVIEWERS
 
 from tests.support.canary_fixture import DEMO_ACCESS_SOURCE
 from tests.support.repository_script import load_repository_script
@@ -170,10 +170,10 @@ class CandidateCanaryWorkflowTests(unittest.TestCase):
         )
         environment = common.canary_stage_environment()
         self.assertIn("AI_REVIEW_LOCAL_MOCK=0", environment)
-        for reviewer, definition in REVIEWERS.items():
-            self.assertEqual(reviewer in common.reviewer_ids(), not definition.paused)
+        self.assertEqual(common.reviewer_ids(), tuple(REVIEWERS))
+        for reviewer in REVIEWERS:
             effort = f"AI_REVIEW_{reviewer.upper()}_EFFORT"
-            self.assertEqual(f"-u {effort}" in environment, definition.supports_effort)
+            self.assertIn(f"-u {effort}", environment)
 
 
 class CanaryCliTests(unittest.TestCase):
@@ -263,15 +263,15 @@ class PanelValidationTests(unittest.TestCase):
             "manifest.json": dict(identity),
             "consensus.json": {
                 "panel_status": "full",
-                "successful_reviewers": list(ACTIVE_REVIEWERS),
-                "resolution_eligible_reviewers": list(ACTIVE_REVIEWERS),
+                "successful_reviewers": list(REVIEWERS),
+                "resolution_eligible_reviewers": list(REVIEWERS),
             },
             "post_result.json": {
                 "status": "success",
                 "posted_discussions": [{"issue_id": "redacted-by-summary"}],
             },
         }
-        for reviewer in ACTIVE_REVIEWERS:
+        for reviewer in REVIEWERS:
             findings = [{"title": "model finding"}] if reviewer == "codex" else []
             self.artifacts[f"findings/{reviewer}"] = {
                 **identity,
@@ -307,7 +307,7 @@ class PanelValidationTests(unittest.TestCase):
 
     def test_success_summarizes_every_stage_without_model_bodies(self) -> None:
         observed = self._validate()
-        self.assertEqual(set(observed["seats"]), set(ACTIVE_REVIEWERS))
+        self.assertEqual(set(observed["seats"]), set(REVIEWERS))
         self.assertEqual(observed["panel_status"], "full")
         self.assertEqual(observed["posted_thread_count"], 1)
         for reviewer in WITNESSED_REVIEWERS:

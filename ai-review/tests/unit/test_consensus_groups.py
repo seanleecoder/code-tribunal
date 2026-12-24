@@ -16,9 +16,9 @@ def _config() -> ReviewConfig:
     return ReviewConfig(
         reviewers={
             name: ReviewerConfig(
-                enabled=name != "cursor", model="model", timeout_seconds=600, max_findings=50
+                enabled=name != "extra", model="model", timeout_seconds=600, max_findings=50
             )
-            for name in ("opencode", "claude", "codex", "cursor")
+            for name in ("opencode", "claude", "codex", "extra")
         },
         panel=PanelConfig(2),
     )

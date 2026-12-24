@@ -28,8 +28,7 @@ validation, and secret redaction.
 GitHub consumers pin the reusable workflow to a reviewed release commit. Its
 `github` and `vars` contexts belong to the caller, and checkout still fetches the
 caller's PR revision. The caller grants token permissions and forwards provider
-and resolution secrets. Platform tokens stay in prepare/post, and the workflow
-passes `CURSOR_API_KEY` only to the selected Cursor jobs. `OPENROUTER_API_KEY`
+and resolution secrets. Platform tokens stay in prepare/post. `OPENROUTER_API_KEY`
 reaches every reviewer job; the runner's credential allowlist isolates each
 reviewer subprocess. See [credential visibility](configuration.md#credentials).
 Caller workflow `env` is not inherited.

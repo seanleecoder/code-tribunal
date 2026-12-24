@@ -13,7 +13,7 @@ from ai_review.canary_repo_read import (
     read_witness,
     witness_path,
 )
-from ai_review.reviewers import ACTIVE_REVIEWERS
+from ai_review.reviewers import REVIEWERS
 from ai_review.schema import batch_usable, load_json_file, validate_artifact
 from candidate_canary_common import Step, StepFailure, expect
 
@@ -36,7 +36,7 @@ def validate_panel(platform: str, collected: Path, reviewer_image: str) -> dict[
     output = collected / "out"
     manifest = _load(collected / "inputs" / "manifest.json")
     seats: dict[str, dict[str, Any]] = {}
-    for reviewer in ACTIVE_REVIEWERS:
+    for reviewer in REVIEWERS:
         finding_batch = _load(output / "findings" / f"{reviewer}.json", "finding_batch.schema.json")
         critique_batch = _load(
             output / "critiques" / f"{reviewer}.json", "critique_batch.schema.json"
@@ -82,7 +82,7 @@ def validate_panel(platform: str, collected: Path, reviewer_image: str) -> dict[
     consensus = _load(output / "consensus" / "consensus.json", "consensus.schema.json")
     expect(consensus.get("panel_status") == "full", "panel_status is not full")
     for field in ("successful_reviewers", "resolution_eligible_reviewers"):
-        expect(set(consensus.get(field, [])) == set(ACTIVE_REVIEWERS), f"{field} is incomplete")
+        expect(set(consensus.get(field, [])) == set(REVIEWERS), f"{field} is incomplete")
     post = _load(output / "post" / "post_result.json", "post_result.schema.json")
     expect(post.get("status") == "success", "posting did not succeed")
     expect(bool(post.get("posted_discussions")), "posted no finding thread")

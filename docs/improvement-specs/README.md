@@ -19,8 +19,7 @@ sequence.
 ## Open specifications
 
 - [Simplification plan](simplification-plan.md): approved, deferred and rejected
-  options with their status, and how to continue. The next item is the Candidate
-  Canary clean-up.
+  options with their status, and how to continue.
 
 ## Open follow-ups
 
@@ -67,21 +66,13 @@ unanchored advisories and review-scope exclusions. They are not on the roadmap.
 |---|---|---|
 | Enforce `hostile` at publication | Keep checklist-only | ADR-0004 decision 2 stands: `check_release.py` requires only `panel` and `lifecycle`, and the release review checks `hostile` when its trigger paths changed. Changing this needs an ADR-0004 amendment. |
 | Deferred output-format calls | Close two as overtaken | Claude keeps stream-json and OpenCode stays text-answer; see the [simplification audit](simplification-audit/README.md). Structured-only Codex stays deferred. |
-| Cursor investment | Paused with the seat (2026-12-23) | If a Cursor CLI returns: drop `--sandbox disabled` if the nested-container sandbox works, otherwise one deny-policy probe; a structured codec and canary witness only if the pinned CLI reports correlatable tool outcomes. Cursor stays opt-in. |
-| Self-review Cursor model | Keep `grok-4.7-high-fast` | This repository's self-review runs are not evidence for the documented Value/Balance `grok-4.7-medium` route. |
-
-## Post-3.1.2 decisions (2026-12-12)
-
-| Question | Decision | Consequence |
-|---|---|---|
-| Cursor sandbox and deny probe | Keep `--sandbox disabled`; the gap stays open | Probe [run 48988883449](https://github.com/seanleecoder/code-tribunal/actions/runs/48988883449) was inconclusive: a clean filesystem, unwitnessed refusals, and a sandbox that did not start. Cursor stays opt-in. |
 
 ## Cursor image decision (2026-12-23)
 
 | Question | Decision | Consequence |
 |---|---|---|
-| Cursor CLI in the public reviewer image | Remove it and pause the seat | The CLI is proprietary and has no confirmed redistribution licence. The seat stays registered, but prepare rejects a panel that selects it and the canary runs the other three ([ADR-0003](../decisions/0003-product-invariants-and-complexity-envelope.md#amendment-2026-12-23-cursor-seat-paused), COMPAT-015). The next release is a major version because it breaks deployments that select Cursor. |
-| Replacement | Retire the seat in 5.0.0 (2026-12-24) | Replaces the earlier decision to wait for Grok Build. The pause and COMPAT-015 stay until the [simplification plan](simplification-plan.md) item ships. |
+| Cursor CLI in the public reviewer image | Remove it and retire the seat (2026-12-24) | The CLI is proprietary and has no confirmed redistribution licence. 4.0.0 removed the CLI and paused the seat; 5.0.0 retires the seat with its settings and credential ([ADR-0003](../decisions/0003-product-invariants-and-complexity-envelope.md#amendment-2026-12-24-cursor-seat-retired)). |
+| Replacement | Do not wait for one (2026-12-24) | Replaces the earlier decision to wait for Grok Build. [PR #358](https://github.com/seanleecoder/code-tribunal/pull/358) is undecided, and any fourth reviewer needs its own ADR. |
 
 ## Simplification decisions (2026-12-23)
 
@@ -97,7 +88,6 @@ unanchored advisories and review-scope exclusions. They are not on the roadmap.
 | Rejection threshold | Reject when every attempted repository call failed, had no result, or returned an unclassified error | This matches Codex's existing recovery rule. Unknown error shapes fail closed, and the image gates catch wording drift on CLI bumps. |
 | Nonzero exit | Reject every seat's nonzero exit, even with valid stdout | Claude's preceding-answer fallback applies only at exit 0. |
 | Canary witness | Blocking for Claude, Codex and OpenCode | A live model that skips the fixture read fails the panel campaign. Ordinary zero-tool reviews stay valid. |
-| Cursor coverage | Documented gap | Cursor stays opt-in with the exit rule only, and its repository reads are reported as `unverified`. |
 
 ## Maintainer scope decisions (2026-11-01)
 
@@ -120,7 +110,6 @@ unanchored advisories and review-scope exclusions. They are not on the roadmap.
 | Shipped-change narrative | Condense to the current contract | `architecture.md` and the artifacts reference state invariants without staging rationale or version deltas. |
 | Compatibility target audit | Drop the dated section | The register table is the single source; the release checklist records why each row remains or was deleted. |
 | Historical evidence redirect | Delete | `docs/history/evidence/README.md` served one link in the frozen `release/1.0.0.md`; frozen notes are not link-checked. |
-| Cursor selector detail | Drop version-specific text | `configuration.md` points at `cursor-agent --list-models` on the pinned CLI instead of listing selectors for one CLI version. |
 | Demo consumers | Migrate before the next release | Done on 2026-11-15 at 3.1.0. The six open evidence change requests were closed rather than migrated, and GitLab pipeline variables were restricted. |
 | COMPAT-009 window | Close one release after the demo migration | Closed after 3.1.1 shipped on 2026-11-27; the converter and its register row are deleted. |
 | Retained decision rows | Keep the eight above | Each records a rejected or deliberately limited option that current docs do not otherwise explain. |

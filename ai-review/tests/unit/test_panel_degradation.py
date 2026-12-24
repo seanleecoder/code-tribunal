@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from ai_review.config import effective_config_binding, effective_config_digest
+from ai_review.config import effective_config_binding, effective_config_digest, load_config
 from ai_review.consensus import cli
 from ai_review.schema import (
     batch_quality_fields,
@@ -17,10 +17,10 @@ from ai_review.schema import (
     write_canonical_json,
 )
 
-from tests.support.paused_seats import load_config_allowing_paused
+from tests.support.config_yaml import allow_disabled_seat
 
 _REPO_CONFIG = Path(__file__).resolve().parents[2] / "config" / "review.yaml"
-_CONFIG = load_config_allowing_paused(_REPO_CONFIG)
+_CONFIG = load_config(_REPO_CONFIG)
 _CONFIG_DIGEST = effective_config_digest(_CONFIG)
 
 _DIFF = "\n".join(
@@ -171,14 +171,14 @@ class PanelDegradationTests(unittest.TestCase):
             self.assertEqual(group["support_count"], 3)
             self.assertEqual(group["decision"], "surface")
 
+    @allow_disabled_seat
     def test_full_panel_on_a_roster_that_excludes_claude(self) -> None:
-        # Same end-to-end path as the default panel, but with a roster where the
-        # excluded seat is claude rather than cursor. Nothing about grouping or
+        # Same end-to-end path as the default panel, but claude is off. Nothing about grouping or
         # independent support may depend on *which* seats were selected.
-        roster = "codex,opencode,cursor"
-        seats = ("codex", "cursor", "opencode")
+        roster = "codex,opencode"
+        seats = ("codex", "opencode")
         with mock.patch.dict("os.environ", {"AI_REVIEW_REVIEWERS": roster}):
-            config = load_config_allowing_paused(_REPO_CONFIG)
+            config = load_config(_REPO_CONFIG)
             digest = effective_config_digest(config)
             manifest = {**_MANIFEST, **effective_config_binding(config)}
 
@@ -251,7 +251,7 @@ class PanelDegradationTests(unittest.TestCase):
         self.assertEqual(consensus["failed_reviewers"], [])
         self.assertEqual(len(consensus["groups"]), 1)
         group = consensus["groups"][0]
-        self.assertEqual(group["support_count"], 3)
+        self.assertEqual(group["support_count"], 2)
         self.assertEqual(group["decision"], "surface")
 
     def test_degraded_panel_two_of_three_still_surfaces(self) -> None:

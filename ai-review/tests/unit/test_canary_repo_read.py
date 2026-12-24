@@ -614,7 +614,7 @@ def test_a_failed_opencode_canary_review_removes_its_observation(review_output, 
     assert not seen["path"].exists()
 
 
-@pytest.mark.parametrize("reviewer", ["claude", "codex", "opencode", "cursor"])
+@pytest.mark.parametrize("reviewer", ["claude", "codex", "opencode"])
 def test_the_generated_step_gives_canary_controls_only_to_witnessed_seats(tmp_path, reviewer):
     common = load_repository_script(
         "candidate_canary_common", ROOT / "scripts/candidate_canary_common.py"

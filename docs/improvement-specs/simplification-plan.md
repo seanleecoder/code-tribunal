@@ -18,8 +18,9 @@ Last updated: 2026-12-24.
   has passed live on the new workflow.
 - **Done:** item 14, in
   [PR #409](https://github.com/seanleecoder/code-tribunal/pull/409).
-- **In progress:** item 10, on branch `internal-tooling-cleanup`.
-- **Next:** item 5.
+- **Done:** item 10, in
+  [PR #410](https://github.com/seanleecoder/code-tribunal/pull/410).
+- **In progress:** item 5, on branch `retire-cursor`. It is the last approved item.
 - **Check:** Renovate's first grouped pull request is due early on Monday
   2026-12-28 (UTC). Confirm that it groups updates as intended.
 
@@ -55,8 +56,8 @@ are rough estimates of deletions.
 | – | 2 | Group Renovate into weekly pull requests | Far fewer pull requests | Low: one bad update blocks its group | none | **done**, #404 |
 | 1 | 8 | Merge duplicate canary code and trim steps | 1,500–2,500 lines, shorter releases | Low to medium: a dropped step may hide a platform bug | any | done |
 | 2 | 14 | Share one test harness between the CLI image gates | 600–900 lines; a new harness gets cheaper to test | Low if every case is kept | any | done |
-| 3 | 10 | Trim internal schemas and developer tooling | 700–1,000 lines | Low: no user-visible change | any | in progress |
-| 4 | 5 | Retire the Cursor seat | about 450 lines, one credential | Low: 4.0.0 already rejects it | 5.0.0 | approved |
+| 3 | 10 | Trim internal schemas and developer tooling | 700–1,000 lines | Low: no user-visible change | any | done |
+| 4 | 5 | Retire the Cursor seat | about 450 lines, one credential | Low: 4.0.0 already rejects it | 5.0.0 | in progress |
 
 Prune tests with the code they cover, not as a separate project (audit item S18).
 
@@ -111,7 +112,8 @@ not ship in the image.
 ### 5. Cursor seat
 
 Replaces the 2026-12-23 decision to wait for Grok Build. Merge it only when the next
-release may be 5.0.0.
+release may be 5.0.0. The maintainer confirmed that on 2026-12-24, and the item opens
+the 5.0 image series.
 
 - Remove the registry entry and `paused` field, `adapters/cursor.sh`, the config and
   template plumbing, `CURSOR_API_KEY`, and the separate `GITLAB_ISOLATION_SECRETS`
@@ -188,3 +190,8 @@ Item 13, freezing or archiving the project, was listed as an option and not chos
 - **2026-12-24:** Item 14 shipped in #409. All 58 cases passed in the real image.
 - **2026-12-24:** Item 10 removes about 840 lines of code and tests, within its
   estimate.
+- **2026-12-24:** Item 10 shipped in #410.
+- **2026-12-24:** Item 5 removes about 340 lines of code and tests, net of additions.
+  With three seats and a minimum of three, no configuration can switch a seat off. The
+  code that handles a disabled seat stays for a future reviewer, and its tests lower
+  the minimum.

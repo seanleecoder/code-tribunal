@@ -18,22 +18,21 @@ Status reviewed against main at `ef8a13b` on 2026-11-15.
 
 | ID | Item | Status | Next step |
 |---|---|---|---|
-| S08 | Explicit pinned transport codecs | Partial: per-seat codecs and Cursor's final-answer text transport are done. Fallback deletion is deferred. | Current pinned-CLI traces must prove a fallback obsolete before deletion; see [S08 evidence](#s08-evidence). |
+| S08 | Explicit pinned transport codecs | Partial: per-seat codecs are done. Fallback deletion is deferred. | Current pinned-CLI traces must prove a fallback obsolete before deletion; see [S08 evidence](#s08-evidence). |
 | S13 | Remove absence-based thread resolution | **Kept for now (2026-10-13).** | Revisit with run-health data on degraded-run frequency. When revisited, consider "auto-resolve only on a full-grade run" as a replacement for `min_successful_reviewers_for_resolution`, not an addition (noted 2026-10-16). |
 | S18 | Prune tests by contract ownership | Partial: `test-strict` and `compile` targets and retired-machinery tests removed. | Continue alongside each owning change; no standalone work. |
 | S19 | Reduce policy/docs; freeze speculative expansion | Partial: contributor docs updated; SPEC-46 archived and SPEC-47's repository-hosted policy rejected on this basis (2026-10-13); completed audit and index material pruned (2026-11-15). | No new product expansion is authorized. |
 | X01 | Group once before critique | Not started | Optional experiment; not on the roadmap. |
 
 Done or closed: S01–S07, S09–S12, S14–S17 and N01–N20. S07 closed as a bounded
-cleanup on 2026-11-01: the remaining Claude, Codex and Cursor shells only check
+cleanup on 2026-11-01: the remaining Claude and Codex shells only check
 prerequisites and invoke the CLI with Python-built arguments, and no further
 launcher rewrite is planned.
 
 **Rejected or deferred product calls:**
 
 - **Rejected:**
-  - structured output only for every seat, because it drops Cursor and needs an
-    ADR;
+  - structured output only for every seat, because it needs an ADR;
   - state stored only in threads, because it needs an ADR and loses FYI identity;
   - merging the review and critique prompts;
   - dropping per-seat effort settings;

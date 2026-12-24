@@ -53,11 +53,6 @@ def prepare_workspace(
     root = tmp_dir / f"{definition.reviewer_id}-{stage}-root.{os.getpid()}"
     for directory in (root, *(tmp_dir / name for _, name in definition.state_directories)):
         directory.mkdir(parents=True, exist_ok=True)
-    home = tmp_dir / dict(definition.state_directories)["HOME"]
-    for path, content in definition.home_files:
-        target = home / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
     # Review explores a copy of the sanitized pinned snapshot. Critique sees only
     # the prompt's pooled findings, so every seat gets an empty working root.
     if stage == "review":

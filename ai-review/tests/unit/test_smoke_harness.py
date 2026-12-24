@@ -54,7 +54,7 @@ def test_wrapper_isolates_every_run_and_drops_only_the_dac_capabilities() -> Non
     assert wrapper.count("--read-only") == 1
 
 
-@pytest.mark.parametrize("arguments", [[], ["claude"], ["cursor", "image"], ["claude", "a", "b"]])
+@pytest.mark.parametrize("arguments", [[], ["claude"], ["unknown", "image"], ["claude", "a", "b"]])
 def test_wrapper_rejects_bad_usage_before_docker(arguments: list[str]) -> None:
     command = [shutil.which("sh") or "sh", str(ROOT / "scripts/smoke_image.sh"), *arguments]
     result = subprocess.run(command, capture_output=True, text=True, check=False)

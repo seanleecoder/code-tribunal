@@ -88,7 +88,7 @@ prepare_ai_review:
   extends: .review_template
   parallel:
     matrix:
-      - REVIEWER: &reviewer_matrix [claude, codex, opencode, cursor]
+      - REVIEWER: &reviewer_matrix [claude, codex, opencode]
 
 .critique_template:
   stage: ai_review

@@ -4,8 +4,7 @@ Each predicate reads only the trusted transport the seat's codec already admitte
 Codex's exec stream, Claude's stream-json, and the OpenCode session history that
 the client inspects in-process. A requested path, a model's claim, an empty
 result or a no-match search never counts; a successful, content-bearing result
-from the fixture helper does. Cursor's text output carries no tool telemetry, so
-its repository reads stay unverified (SPEC-69).
+from the fixture helper does.
 """
 
 from __future__ import annotations

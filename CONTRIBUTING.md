@@ -77,8 +77,8 @@ an expired token fails the campaign at its first demo call.
 
 Provider credentials stay in the consumers, not in the orchestrator; both demo
 consumers must provide `OPENROUTER_API_KEY` to their trusted review templates.
-Their `AI_REVIEW_REVIEWERS` must not name a paused seat, currently `cursor`:
-prepare rejects it. `make demo-preflight` checks both.
+Their `AI_REVIEW_REVIEWERS` must not name an unknown seat, including the retired
+`cursor`: prepare rejects it. `make demo-preflight` checks both.
 
 Each selected campaign runs as one job per platform: create the demo change, run
 the campaign's steps, clean up, and upload
@@ -87,7 +87,7 @@ the campaign's steps, clean up, and upload
 The panel campaign executes the review panel once on each platform. On GitHub that is the run its pull request
 starts; the canary's reusable-workflow copy ignores the demo's `AI_REVIEW_MANUAL`. Each
 campaign enables
-every seat that is not paused (Claude, Codex, and OpenCode) with shipped default
+every seat (Claude, Codex, and OpenCode) with shipped default
 effort, one review and one critique per seat. A pass requires all six stage results
 on each platform, three resolution-eligible review seats, a full panel, a successfully posted
 thread, and successful cleanup. Only redacted summaries are retained; model

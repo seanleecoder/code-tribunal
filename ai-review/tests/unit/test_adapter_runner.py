@@ -43,6 +43,7 @@ from support.adapter_inputs import (  # noqa: E402
 from support.config_yaml import (  # noqa: E402
     CONFIG_TAIL,
     SHIPPED_CONFIG_PATH,
+    allow_disabled_seat,
     config_tail,
     panel_filler,
 )
@@ -882,7 +883,7 @@ class AdapterStatusEndToEndTests(unittest.TestCase):
             with mock.patch.dict(
                 os.environ,
                 {
-                    "AI_REVIEW_REVIEWERS": "claude,opencode,cursor",
+                    "AI_REVIEW_REVIEWERS": "claude,opencode",
                     "AI_REVIEW_CODEX_MODEL": "openai/drifted",
                     "AI_REVIEW_CODEX_EFFORT": "invalid",
                     "AI_REVIEW_CRITIQUE_ENABLED": "false",
@@ -1237,6 +1238,7 @@ class AdapterStatusEndToEndTests(unittest.TestCase):
             self.assertNotIn("##[", log)
             self.assertFalse(any(line.lstrip().startswith("::") for line in log.splitlines()))
 
+    @allow_disabled_seat
     def test_status_skipped_is_config_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             paths = _scaffold_project(Path(tmp))
@@ -1247,33 +1249,30 @@ class AdapterStatusEndToEndTests(unittest.TestCase):
                     [
                         "schema_version: review_config.v4",
                         "reviewers:",
-                        "  cursor:",
+                        "  opencode:",
                         "    enabled: false",
                         "    model: disabled-model",
                         "    timeout_seconds: 30",
                         "    max_findings: 50",
-                        # validate_config requires a full panel of enabled
-                        # reviewers; these are never invoked by the test but keep
-                        # the document valid.
                         "  claude:",
                         "    enabled: true",
                         "    model: other-model",
                         "    timeout_seconds: 30",
                         "    max_findings: 50",
-                        *panel_filler("cursor", "claude"),
+                        *panel_filler("opencode", "claude"),
                         *_CONFIG_TAIL,
                     ]
                 ),
                 encoding="utf-8",
             )
-            _write_sentinel_adapter(paths["adapter_dir"], "cursor", sentinel)
+            _write_sentinel_adapter(paths["adapter_dir"], "opencode", sentinel)
             self._set_env(paths, config_path)
 
-            self.assertEqual(run_prepared_adapter("cursor", "review"), 0)
+            self.assertEqual(run_prepared_adapter("opencode", "review"), 0)
 
-            batch = load_json_file(paths["output_dir"] / "findings" / "cursor.json")
+            batch = load_json_file(paths["output_dir"] / "findings" / "opencode.json")
             self.assertEqual(batch["adapter_status"], "skipped")
-            status = load_json_file(paths["output_dir"] / "findings" / "cursor.json")
+            status = load_json_file(paths["output_dir"] / "findings" / "opencode.json")
             self.assertEqual(status["adapter_status"], "skipped")
             self.assertFalse(sentinel.exists())
 

@@ -303,7 +303,7 @@ class PostTests(PostCase):
                     "os.environ",
                     {
                         "AI_REVIEW_POSTING_MODE": "github_reviews",
-                        "AI_REVIEW_REVIEWERS": "cursor",
+                        "AI_REVIEW_REVIEWERS": "claude",
                         "AI_REVIEW_CONFIG": "/missing/config",
                     },
                 ),
@@ -315,7 +315,7 @@ class PostTests(PostCase):
                 self.assertEqual(post_module.cli(argv), 0)
             config = factory.call_args.args[0]
             self.assertEqual(config.posting.mode, "gitlab_discussions")
-            self.assertFalse(config.reviewers["cursor"].enabled)
+            self.assertTrue(config.reviewers["codex"].enabled)
             self.assertEqual(post.call_args.args[1], config)
 
     def test_cli_refuses_a_manifest_without_an_effective_config_digest(self) -> None:
@@ -356,13 +356,12 @@ class PostTests(PostCase):
                 for reviewer, source_id in (
                     ("claude", "1" * 64),
                     ("codex", "2" * 64),
-                    ("cursor", "3" * 64),
                 )
             ]
             + [rejected],
             config,
             critique_batches=[
-                _critique_batch(name, []) for name in ("claude", "codex", "opencode", "cursor")
+                _critique_batch(name, []) for name in ("claude", "codex", "opencode")
             ],
         )
         validate_instance(consensus, "consensus.schema.json")
@@ -383,7 +382,7 @@ class PostTests(PostCase):
             "(0m00s of 0m30s limit).",
             body,
         )
-        self.assertIn("Findings: 6 raw, 3 accepted, 3 dropped", body)
+        self.assertIn("Findings: 5 raw, 2 accepted, 3 dropped", body)
 
     def test_post_consensus_rejects_unknown_mode_at_boundary(self) -> None:
         # validate_config rejects this mode, so the value is injected after
