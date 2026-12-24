@@ -18,9 +18,9 @@ sequence.
 
 ## Open specifications
 
-- [Simplification plan](simplification-plan.md): ranked options with their status,
-  open decisions and how to continue. Items 1 and 2 are done; the rest need a
-  maintainer decision.
+- [Simplification plan](simplification-plan.md): approved, deferred and rejected
+  options with their status, and how to continue. The next item is the Candidate
+  Canary clean-up.
 
 ## Open follow-ups
 
@@ -81,7 +81,7 @@ unanchored advisories and review-scope exclusions. They are not on the roadmap.
 | Question | Decision | Consequence |
 |---|---|---|
 | Cursor CLI in the public reviewer image | Remove it and pause the seat | The CLI is proprietary and has no confirmed redistribution licence. The seat stays registered, but prepare rejects a panel that selects it and the canary runs the other three ([ADR-0003](../decisions/0003-product-invariants-and-complexity-envelope.md#amendment-2026-12-23-cursor-seat-paused), COMPAT-015). The next release is a major version because it breaks deployments that select Cursor. |
-| Replacement | Wait for Grok Build to qualify | [PR #358](https://github.com/seanleecoder/code-tribunal/pull/358) holds the conditions. Review the pause on 2027-03-31: retire the seat, or fetch a pinned CLI at job time. |
+| Replacement | Retire the seat in 5.0.0 (2026-12-24) | Replaces the earlier decision to wait for Grok Build. The pause and COMPAT-015 stay until the [simplification plan](simplification-plan.md) item ships. |
 
 ## Simplification decisions (2026-12-23)
 

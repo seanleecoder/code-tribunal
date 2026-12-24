@@ -1,20 +1,19 @@
 # Simplification plan
 
-A ranked list of ways to shrink Code Tribunal, with the status of each. It is
-written so that any person or coding agent can pick up the work from here.
+A list of ways to shrink Code Tribunal, with the decision on each. It is written so
+that any person or coding agent can pick up the work from here.
 
-**This is a proposal, not authorization.** Only items marked *approved* or *done*
-have the maintainer's go-ahead. Several items reverse an accepted ADR and need an
-amendment first. Do not start an item marked *needs decision*.
+The maintainer decided every item below on 2026-12-24 except item 13. Work on items
+marked *approved*. Do not start items marked *deferred* or *rejected* without a new
+decision.
 
 ## Current state
 
-Last updated: 2026-12-23, against main at `e39656b`.
+Last updated: 2026-12-24.
 
 - **Done:** items 1 and 2, in [PR #404](https://github.com/seanleecoder/code-tribunal/pull/404).
 - **In progress:** nothing.
-- **Next:** get answers to the [open decisions](#open-decisions). Item 3 and the
-  item 4 pilot can start as soon as the maintainer approves them.
+- **Next:** item 8, the Candidate Canary clean-up.
 - **Check:** Renovate's first grouped pull request is due early on Monday
   2026-12-28 (UTC). Confirm that it groups updates as intended.
 
@@ -23,157 +22,126 @@ Last updated: 2026-12-23, against main at `e39656b`.
 1. Read [AGENTS.md](../../AGENTS.md), this page and the ADR that the item changes.
 2. Compare this page with `git log origin/main`, open pull requests and other
    worktrees. If they disagree, trust the repository and correct this page.
-3. Take the highest-ranked approved item whose dependencies are done. Set it to
+3. Take the first unfinished item in [Approved work](#approved-work). Set it to
    *in progress* with the branch name before starting.
 4. Recheck its file list and line estimate. They date from 4.0.0.
 5. In the pull request that finishes the item, set it to *done* with the pull
-   request link, update [Current state](#current-state) and add a
-   [log](#log) line.
-6. When every item is done or rejected, move lasting decisions to the
+   request link, update [Current state](#current-state) and add a [log](#log) line.
+6. When the approved work is done, move lasting decisions to the
    [index](README.md) and delete this page.
 
-Statuses: *needs decision*, *approved*, *in progress*, *blocked*, *done*, *rejected*.
+Statuses: *approved*, *in progress*, *blocked*, *done*, *deferred*, *rejected*.
 
-## Ranked list
+## Guiding decision
 
-Ranked by benefit relative to risk. Line counts are estimated deletions and partly
-overlap, so do not add them up.
+The agent CLIs stay. Different harnesses give different perspectives on a change,
+and their native review commands may be used later. So simplify what surrounds the
+harnesses, not the harnesses themselves. Both platforms stay as well.
 
-| # | Idea | Benefit | Risk | Recommendation | Depends on | Status |
+## Approved work
+
+In working order. Item numbers are fixed; they do not show the order. Line counts
+are rough estimates of deletions.
+
+| Order | # | Item | Benefit | Risk | Release | Status |
 |---|---|---|---|---|---|---|
-| 1 | Delete historical material and the Cursor probe | about 4,000 lines | Very low: git history keeps it; old links to `main` break | Do now | – | **done**, #404 |
-| 2 | Group Renovate into weekly pull requests | Far fewer pull requests | Low: updates land up to a week later; one bad update blocks its group | Do now | – | **done**, #404 |
-| 3 | Turn self-review back on, except for Renovate | Real evidence for items 4, 9 and 11 | Low: model cost on each push | Do now | – | needs decision |
-| 4 | Replace the agent CLIs with direct OpenRouter calls | about 12,000 lines net; ends the Claude Code redistribution question; removes about half of dependency updates | High: review quality may drop; the project owns retries, context limits and tool calls | Pilot, then decide | pilot | needs decision |
-| 5 | Retire the Cursor seat | about 450 lines, one credential | Low: reverses the 2026-12-23 decision to wait for Grok | Yes, in 5.0.0 | – | needs decision |
-| 6 | One image and three jobs: prepare, panel, post | about 1,500 lines, fewer handoffs | Medium: one crash can lose the whole panel; no rerun of a single seat | Only with 4 | 4 | needs decision |
-| 7 | Drop GitLab | about 5,000 lines and the image-substitution gap | High if anyone uses it, otherwise low; hard to undo | Only if there is no private use | – | needs decision |
-| 8 | Shrink the Candidate Canary | about 3,500 lines, shorter releases | Medium: platform bugs may reach a release | Yes, after 4 | 4, 7 | needs decision |
-| 9 | Drop reply commands, automatic resolution and the GitHub resolve token | 1,500–2,000 lines, easier setup | Medium: people resolve fixed threads by hand; `wontfix` and `refuted` go away | Lean yes, as one bundle | – | needs decision |
-| 10 | Trim configuration, internal schemas and developer tooling | about 1,500 lines | Low to medium: breaks custom configurations | Yes, in 5.0.0 | 4, 7 | needs decision |
-| 11 | Remove the state ledger; keep state in thread markers only | about 4,000 lines | High: duplicate threads, lost dispositions and FYI identity | Wait for evidence | 3, 9 | needs decision |
-| 12 | Drop container images and install on the runner | 1,500–2,000 lines, simpler releases | High: less isolation; depends on runner Python and PyPI at job time | Last | 4, 7 | needs decision |
-| 13 | Freeze or archive the project | Ends all upkeep | Total: pinned tools go stale | Only if interest is gone | – | needs decision |
+| – | 1 | Delete historical material and the Cursor probe | about 4,000 lines | Very low | none | **done**, #404 |
+| – | 2 | Group Renovate into weekly pull requests | Far fewer pull requests | Low: one bad update blocks its group | none | **done**, #404 |
+| 1 | 8 | Merge duplicate canary code and trim steps | 1,500–2,500 lines, shorter releases | Low to medium: a dropped step may hide a platform bug | any | approved |
+| 2 | 14 | Share one test harness between the CLI image gates | 600–900 lines; a new harness gets cheaper to test | Low if every case is kept | any | approved |
+| 3 | 10 | Trim internal schemas and developer tooling | 700–1,000 lines | Low: no user-visible change | any | approved |
+| 4 | 5 | Retire the Cursor seat | about 450 lines, one credential | Low: 4.0.0 already rejects it | 5.0.0 | approved |
 
 Prune tests with the code they cover, not as a separate project (audit item S18).
 
-## Open decisions
+### 8. Candidate Canary
 
-| Question | Why it matters | Answer |
-|---|---|---|
-| Does anyone run this on a private GitLab? | Decides item 7. If GitLab is the main use, consider dropping GitHub instead. | open |
-| Should the item 4 pilot start? | It is the largest cut and sets the scope of 5.0.0. If yes, stop investing in the Grok seat ([PR #358](https://github.com/seanleecoder/code-tribunal/pull/358)). | open |
-| Turn self-review on? | Needs the repository variable `AI_REVIEW_MANUAL` changed and a Renovate filter in the caller. | open |
-| Retire Cursor now or wait for Grok? | Item 5 closes COMPAT-015 before its 2027-03-31 review. | open |
+Keep a real panel and a thread lifecycle on **both** platforms.
 
-## Order of work
+- Files: `scripts/canary.py`, `canary_github.py`, `canary_gitlab.py`,
+  `candidate_canary_common.py`, `validate_candidate_canary.py`,
+  `demo_preflight.py`, `candidate-canary.yml` and their tests.
+- Start by listing each lifecycle step with the ordinary test that covers the same
+  behavior. Drop a step only when a test covers it and the live platform adds nothing.
+- Always keep live checks for token scope, GraphQL thread resolution and registry
+  pulls. Test fakes cannot prove those. Self-review stays manual, so it is no
+  safety net.
+- Move code shared by the two platform drivers into the common module.
+- Dropping a campaign, or changing what a release requires, amends ADR-0004.
+- Prove the result with a full canary run before a release depends on it. The
+  `panel` campaign spends model tokens and needs the maintainer's approval.
 
-1. **Now:** item 3, then the item 4 pilot.
-2. **Decide together:** items 4, 5 and 7. They define 5.0.0 and settle how much of
-   items 6, 8, 10 and 12 is left.
-3. **Build 5.0.0:** 4, then 5 and 7, then 6, 8, 9 and 10. Each pull request should
-   change one major boundary.
-4. **Revisit last:** items 11 and 12.
+### 14. Shared harness for the image gates
 
-## Notes for each open item
+`smoke_codex_batch_output.py`, `smoke_claude_batch_output.py` and
+`smoke_opencode_batch_output.py` each have their own stub provider, case runner and
+fault setup. Share that plumbing and **keep every case**: these gates catch a CLI
+update that changes tool access or output. The provider protocols differ, so keep
+one small protocol adapter per CLI. The drivers must still not ship in the image.
 
-### 3. Self-review
+### 10. Internal schemas and developer tooling
 
-`AI_REVIEW_MANUAL` has been `true` since 2026-07-15. Of 635 self-review runs from
-2026-09-01 to 2026-12-23, 630 were skipped and 3 succeeded. Add an actor filter to
-[`ai-review.yml`](../../.github/workflows/ai-review.yml) so that Renovate pull
-requests stay skipped.
+Candidates: schemas used only for internal diagnostics, `check_dev_tools.py`, and
+the parts of `ai_review_smoke` that other checks cover. The image workflow runs that
+suite, so replace what it proves before removing it.
 
-### 4. Direct OpenRouter calls
-
-All three active seats already call OpenRouter
-([`reviewers.py`](../../ai-review/src/ai_review/reviewers.py)), so the CLIs supply
-only an agent loop. A seat would become a model.
-
-Pilot arms, all on the same models:
-
-- **A:** the current CLIs.
-- **B:** an in-house read-only tool loop. About 1,400 new lines. The logic in
-  [`codex_repo_tools.py`](../../ai-review/src/ai_review/codex_repo_tools.py) can be
-  reused, but it needs a new source for `rg`, which now comes from the Codex package.
-- **C:** the diff plus bounded full changed files in one structured call. About 300
-  new lines and no repository tools, but it misses bugs whose proof is only in
-  untouched files.
-
-Pilot corpus: about 30 known or seeded bugs, at least 8 of them needing evidence
-outside the changed files, and about 10 clean diffs. Repeat each run.
-
-To pass, an arm must:
-
-- produce valid output on every run;
-- lose no more than about 15 points of recall against arm A;
-- report no more false findings on the clean diffs than arm A.
-
-The sample only screens for large regressions. Before deleting the CLIs, run the
-winner beside them on real pull requests for a few weeks (needs item 3).
-
-If it is adopted, delete the CLI adapters and codecs, `opencode_client.py`,
-`canary_repo_read.py`, the `scripts/smoke_*` image gates, the npm lock, the CLI
-licence texts, the reviewer Dockerfile and their tests. This needs a new ADR that
-amends ADR-0003, and a major version.
-
-Weaker fallback: keep only OpenCode for all three models. It keeps the Node build
-stage, the npm lock, OpenCode's licence burden, the loopback client and its gates,
-and rules out the small single image.
+- Do **not** remove user settings such as timeouts, effort or finding limits.
+- Keep the Termux Ruff installer or move it to dotfiles; development happens on
+  Termux.
+- Do not switch to `lycheeverse/lychee-action`; ADR-0004 decision 9 records why.
+- Possible extras: `scan_evidence_leaks.py`, which the
+  [runbook](../evidence/RUNBOOK.md#leak-audit) still uses, and COMPAT-014 once its
+  removal condition holds.
 
 ### 5. Cursor seat
 
-Remove the registry entry and `paused` field, `adapters/cursor.sh`, the config and
-template plumbing, `CURSOR_API_KEY`, and the separate `GITLAB_ISOLATION_SECRETS`
-list. Keep `test_temporary_compatibility.py`: it guards the whole register, not
-just Cursor. Needs an ADR-0003 amendment.
+Replaces the 2026-12-23 decision to wait for Grok Build. Merge it only when the next
+release may be 5.0.0.
 
-### 6. One image, three jobs
+- Remove the registry entry and `paused` field, `adapters/cursor.sh`, the config and
+  template plumbing, `CURSOR_API_KEY`, and the separate `GITLAB_ISOLATION_SECRETS`
+  list.
+- Keep `test_temporary_compatibility.py`: it guards the whole register.
+- Amend ADR-0003 and close COMPAT-015.
+- [PR #358](https://github.com/seanleecoder/code-tribunal/pull/358) proposes Grok as
+  Cursor's replacement. Its future is still open. After this item, Grok would be a
+  new seat and need its own ADR.
 
-`prepare` holds the platform read token, `panel` runs review, critique and consensus
-with only the OpenRouter key, and `post` holds the platform write token. Do not do
-this while the CLIs remain: trusted stages would then carry them. Amends ADR-0001.
+## Deferred
 
-### 7. GitLab
+| # | Item | Why | Look again when |
+|---|---|---|---|
+| 15 | Use the harnesses' native review commands | Wanted later, not now | The approved work is done |
+| 9 | Drop reply commands, automatic resolution and the GitHub resolve token | GitLab users may rely on them | Users say they do not |
+| 11 | Remove the state ledger | Depends on item 9; risks duplicate threads | Item 9 has shipped |
 
-Remove the platform client, CI template, `pipeline_trust.py`, `canary_gitlab.py`,
-the hostile campaign, the install guide, the GitLab branches in `input_bundle.py`
-and their tests. Amends ADR-0001 and ADR-0003.
+**Keep item 15 possible.** In the approved work:
 
-### 8. Candidate Canary
+- keep each seat's launch arguments and output codec separate, so that a seat can
+  later return plain review text;
+- keep Git in the reviewer image;
+- let the shared image-gate harness accept a Git checkout, not only a copied
+  snapshot.
 
-Target one live lifecycle script per platform and one real panel run. Keep some live
-checks: test fakes cannot prove token scope, GraphQL thread resolution or registry
-pulls. Amends ADR-0004.
+Known obstacle: `codex exec review` compares against a Git base, while the Codex seat
+has no shell and reads a copied snapshot. A shell would put the OpenRouter key and
+the source within reach of a malicious pull request. Start with a small Codex
+experiment. How the Claude and OpenCode commands behave in this setup is unverified.
 
-### 9. Commands, automatic resolution and the resolve token
+If item 9 is taken up, remove its three parts together: automatic resolution uses
+`AI_REVIEW_GITHUB_RESOLVE_TOKEN` too.
 
-Remove these together. Automatic resolution also resolves threads through
-`AI_REVIEW_GITHUB_RESOLVE_TOKEN`, so the token cannot go first. A thread that a
-person resolves must then suppress reposting by itself. Reopens S13.
+## Rejected
 
-### 10. Configuration and tooling
+| # | Item | Why |
+|---|---|---|
+| 3 | Turn automatic self-review back on | It stays manual |
+| 4 | Replace the agent CLIs with direct OpenRouter calls, for reviews or for critique | Harness diversity is part of the product |
+| 6 | One image and three jobs | Only made sense with item 4 |
+| 7 | Drop GitLab | GitLab support is needed |
+| 12 | Drop container images | Needed items 4 and 7 |
 
-Candidates: per-stage timeouts and caps, internal-only schemas,
-`check_dev_tools.py`, the packaged smoke suite and the Lychee installer. Keep the
-Termux Ruff installer or move it to dotfiles, because development happens on
-Termux. Do not switch to `lycheeverse/lychee-action`; ADR-0004 decision 9 records
-why it was rejected.
-
-Also possible at any time: `scan_evidence_leaks.py`, which the
-[runbook](../evidence/RUNBOOK.md#leak-audit) still uses, and COMPAT-014 once its
-removal condition holds.
-
-### 11. State ledger
-
-Reopens a call that the [audit](simplification-audit/README.md) records as rejected.
-Look at it again only after item 9 has shipped.
-
-### 12. No container images
-
-First prove that a called reusable workflow can fetch its own code at its own SHA.
-Otherwise the second pinning commit in the release process comes back. Amends
-ADR-0001 and ADR-0004.
+Item 13, freezing or archiving the project, was listed as an option and not chosen.
 
 ## Do not cut
 
@@ -187,6 +155,8 @@ ADR-0001 and ADR-0004.
 
 ## Log
 
-- **2026-12-23:** Claude and Antigravity agreed on the options behind this list
-  after two review rounds. The maintainer approved items 1 and 2, which shipped in
-  #404: 4,063 lines deleted and 56 added.
+- **2026-12-23:** Claude and Antigravity agreed on the original 13 options after two
+  review rounds. Items 1 and 2 shipped in #404: 4,063 lines deleted and 56 added.
+- **2026-12-24:** The maintainer decided the open items. The CLIs and GitLab stay,
+  which rejects items 4, 6, 7 and 12. Items 5, 8, 10 and 14 are approved; 14 and 15
+  are new.
