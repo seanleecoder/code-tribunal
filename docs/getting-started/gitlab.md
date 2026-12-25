@@ -5,13 +5,33 @@ Install Code Tribunal with a direct include and
 
 ## Prerequisites
 
-- A protected template project containing `ai-review/ci/review.gitlab-ci.yml`.
-- The full 40-character commit SHA of the reviewed template revision.
+- A [verified release](README.md#find-and-verify-a-release).
+- Permission to create a GitLab project for the template.
 - Permission to configure protected CI/CD variables and merge-request settings.
 - An OpenRouter API key. Reviews send source code to
   OpenRouter and the model providers; read
   [data flow](../SECURITY_MODEL.md#data-flow) first.
 - A GitLab project access token with `api` scope.
+
+## Create the template project
+
+The template lives in its own GitLab project, so that people who open merge
+requests cannot change it.
+
+1. Create a project, for example `org/code-tribunal-ci`. Protect its default
+   branch and let only trusted maintainers push or merge. Everyone who runs
+   consumer pipelines needs read access.
+2. In your verified clone, copy the template to the same path in that project:
+
+   ```bash
+   mkdir -p ../code-tribunal-ci/ai-review/ci
+   git show "$TAG:ai-review/ci/review.gitlab-ci.yml" \
+     > ../code-tribunal-ci/ai-review/ci/review.gitlab-ci.yml
+   ```
+
+3. Commit it unchanged and push. Note the full commit SHA **of the template
+   project**, not of the Code Tribunal release. The include and the audit command
+   below both need it.
 
 ## Install the direct include
 
@@ -136,6 +156,7 @@ In **Settings → CI/CD → Variables**, configure:
 | `OPENROUTER_API_KEY` | yes | yes | yes | Reviewer provider calls |
 | `GITLAB_TOKEN` | yes | yes | yes | Prepare, discussions, state, and commands |
 | `AI_REVIEW_REVIEWERS` | no | yes | optional | Leave unset. A panel needs all three seats, so the only accepted roster is `claude,codex,opencode`, which is the default |
+| `AI_REVIEW_MANUAL` | no | yes | optional | Exact `true` makes the review a manual job |
 
 For automatic MR reviews, enable **Allow merge request pipelines to access
 protected variables and runners** under **Settings → CI/CD → Variables**.
@@ -151,6 +172,11 @@ GitLab variable precedence can override the template's
 `AI_REVIEW_LOCAL_MOCK: "0"`, so never set `AI_REVIEW_LOCAL_MOCK` or
 `AI_REVIEW_ALLOW_LOCAL_MOCK` on the project. State-load failures always stop
 prepare.
+
+The shipped default models are inexpensive ones for checking that the installation
+works. Before you rely on the reviews, choose a
+[production profile](../configuration.md#production-modeleffort-recommendations) and
+set both the model and the effort for every seat.
 
 ## Merge-request settings
 
