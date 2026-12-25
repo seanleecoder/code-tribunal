@@ -8,7 +8,10 @@ Install Code Tribunal with a direct include and
 - A protected template project containing `ai-review/ci/review.gitlab-ci.yml`.
 - The full 40-character commit SHA of the reviewed template revision.
 - Permission to configure protected CI/CD variables and merge-request settings.
-- An OpenRouter API key and a GitLab project access token with `api` scope.
+- An OpenRouter API key. Reviews send source code to
+  OpenRouter and the model providers; read
+  [data flow](../SECURITY_MODEL.md#data-flow) first.
+- A GitLab project access token with `api` scope.
 
 ## Install the direct include
 

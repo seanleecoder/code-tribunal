@@ -26,6 +26,14 @@ source is internal container implementation, not a supported Python package or A
 - Deterministic consensus, persistent finding state, inline and summary
   posting, and human disposition commands.
 
+## Where your code goes
+
+Reviews send your diff, and any repository file a reviewer opens, to
+[OpenRouter](https://openrouter.ai) and on to the model providers. You need an
+OpenRouter account, and its terms and the providers' terms apply. Read
+[data flow](docs/SECURITY_MODEL.md#data-flow) before using Code Tribunal on
+private code.
+
 ## Important limitations
 
 - Repositories containing symlinks are rejected during snapshot preparation,

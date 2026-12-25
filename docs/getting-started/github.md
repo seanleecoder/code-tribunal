@@ -9,7 +9,9 @@ because GitHub does not expose provider secrets to them.
 - GitHub Actions enabled for the repository.
 - Permission to add workflow files, Actions secrets and variables, and branch
   protection or rulesets.
-- An OpenRouter API key.
+- An OpenRouter API key. Reviews send source code to
+  OpenRouter and the model providers; read
+  [data flow](../SECURITY_MODEL.md#data-flow) first.
 - A reviewed Code Tribunal commit or release whose workflow and image digests
   you intend to trust.
 

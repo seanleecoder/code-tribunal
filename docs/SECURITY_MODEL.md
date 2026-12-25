@@ -14,6 +14,39 @@ trusted deterministic components. The outer CI job is trusted and can see
 CI-provided variables; isolation claims apply to reviewer subprocesses, not to a
 hostile replacement of the trusted job definition.
 
+## Data flow
+
+Every review sends source code to a third party. All three reviewers call
+OpenRouter, which passes the request to the provider of the configured model.
+
+| Stage | What is sent |
+|---|---|
+| Review | Project path, branch names, commit SHAs, the complete diff, the shipped rules, and the title, category, status and path of earlier findings. Reviewers can also open any file in the repository snapshot, changed or not; what they read is sent too. |
+| Critique | The same context without the diff or the snapshot, plus the findings of all reviewers. Findings can quote code. |
+
+The snapshot leaves out `.git` and the
+[agent configuration files](#repository-snapshot-containment). Nothing else is
+filtered: a secret committed to the repository can be read and sent. Redaction
+covers logs, diagnostics and posted comments, not what reviewers send. The prompt
+does not contain the change's title, description or discussion, or any platform token.
+
+Your GitHub or GitLab instance also stores:
+
+- **CI artifacts:** the diff, the snapshot, findings, critiques and redacted
+  diagnostics. See [retention](reference/artifacts-and-schemas.md).
+- **Comments:** posted findings, and the review state inside the summary comment.
+
+Code Tribunal does not control:
+
+- **What OpenRouter and model providers keep or train on.** Read OpenRouter's
+  [privacy policy](https://openrouter.ai/privacy) and its page on
+  [provider logging](https://openrouter.ai/docs/guides/privacy/provider-logging),
+  which also explains the account settings that restrict providers.
+- **What the reviewer CLIs report to their vendors.** Code Tribunal does not turn
+  this reporting off. For Claude Code, see
+  [data usage](https://code.claude.com/docs/en/data-usage).
+- **Other network connections.** See [network egress](#network-egress--open-risk).
+
 ## Current mitigations and residual risks
 
 ### Trusted CI delivery and reviewer credentials
