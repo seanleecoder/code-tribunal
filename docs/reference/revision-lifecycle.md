@@ -32,6 +32,9 @@ Reply on the finding's GitLab discussion or GitHub root inline review comment
 with a command on its own line. GitLab requires Developer access or higher;
 GitHub accepts Write, Maintain, or Admin.
 
+A command takes effect when the next review run reaches its `post` stage; posting a
+comment starts no run.
+
 - `/ai-review resolve`
 - `/ai-review wontfix` — settle a concern without fixing it (accepted risk).
 - `/ai-review refuted` — settle a finding whose validity a maintainer rejects.

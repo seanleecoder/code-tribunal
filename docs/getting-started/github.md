@@ -145,6 +145,8 @@ Use [troubleshooting](../TROUBLESHOOTING.md) if a job is quiet or fails. What th
 project has proven live, and its limits, is indexed in the
 [evidence index](../evidence/README.md).
 
+Point developers to [reading a review](../reading-a-review.md).
+
 ## Update or roll back
 
 Update the caller's `uses:` SHA to one reviewed Code Tribunal release commit.

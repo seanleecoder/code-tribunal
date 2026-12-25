@@ -219,6 +219,8 @@ Before a production rollout, execute the hostile-MR checklist in the
 [evidence runbook](../evidence/RUNBOOK.md#gitlab-hostile-mr-checklist). Repository-only tests do not
 prove protected-variable behavior in a particular GitLab deployment.
 
+Point developers to [reading a review](../reading-a-review.md).
+
 ## Update or roll back
 
 Change the template SHA only after reviewing the target revision and its image
