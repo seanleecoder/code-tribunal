@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import tempfile
 import time
 import unittest
 import zipfile
@@ -20,10 +21,13 @@ common = load_repository_script(
 )
 canary = load_repository_script("canary_gitlab", ROOT / "scripts/canary_gitlab.py")
 lifecycle = load_repository_script("canary_gitlab", ROOT / "scripts/canary_gitlab.py")
+cli = load_repository_script("canary", ROOT / "scripts/canary.py")
 ARGS = argparse.Namespace(
     base_image="ghcr.io/example/ai-review-base:2.0-" + "a" * 40 + "@sha256:" + "b" * 64,
     reviewer_image="ghcr.io/example/ai-review-reviewer:2.0-" + "a" * 40 + "@sha256:" + "c" * 64,
     runtime_source="a" * 40,
+    branch="candidate-test",
+    workdir=Path("unused"),
 )
 
 
@@ -57,6 +61,7 @@ class ScenarioVariableTests(unittest.TestCase):
             with (
                 self.subTest(drifted=drifted),
                 mock.patch.object(lifecycle, "_raw_file", return_value=source) as read,
+                mock.patch.object(lifecycle, "write_state"),
                 mock.patch.object(lifecycle, "set_scenario") as scenario,
                 mock.patch.object(lifecycle, "push_candidate_change", return_value={}) as push,
             ):
@@ -74,6 +79,33 @@ class ScenarioVariableTests(unittest.TestCase):
                     self.assertTrue(change["content"].startswith(source))
                     self.assertIn('return records[0]["actor"]', change["content"])
                 read.assert_called_once_with(lifecycle.DEMO_PROJECT, "src/access.py")
+
+    def test_cleanup_deletes_the_scenario_after_the_template_commit_failed(self) -> None:
+        variables: set[str] = set()
+
+        def request(method: str, path: str, **kwargs: object) -> object:
+            if path.endswith("/raw?ref=main"):
+                return DEMO_ACCESS_SOURCE.encode()
+            if path.endswith("/repository/commits"):
+                raise cli.canary_gitlab.GitLabCanaryError("HTTP 502")
+            if method == "POST" and path.endswith("/variables"):
+                variables.add(lifecycle.SCENARIO_VARIABLE)
+            elif method == "DELETE" and path.endswith(f"/variables/{lifecycle.SCENARIO_VARIABLE}"):
+                variables.clear()
+            return None
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(cli.canary_gitlab, "_request", side_effect=request),
+        ):
+            workdir = f"--workdir={tmp}"
+            options = ("branch", "base_image", "reviewer_image", "runtime_source")
+            create = [f"--{name.replace('_', '-')}={getattr(ARGS, name)}" for name in options]
+            with self.assertRaisesRegex(cli.canary_gitlab.GitLabCanaryError, "HTTP 502"):
+                cli.cli(["gitlab", "lifecycle", "create", workdir, *create])
+            self.assertEqual(variables, {lifecycle.SCENARIO_VARIABLE})
+            self.assertEqual(cli.cli(["gitlab", "lifecycle", "cleanup", workdir]), 0)
+        self.assertEqual(variables, set())
 
     def test_scenario_is_created_then_updated(self) -> None:
         calls: list[tuple[str, str]] = []

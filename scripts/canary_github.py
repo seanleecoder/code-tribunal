@@ -287,18 +287,23 @@ def collect_panel(branch: str, destination: Path, deadline: float) -> dict[str, 
     run = await_success(run_id, deadline)
     artifacts = download_run(run_id, destination / "artifacts")
     output = destination / "out"
-    shutil.copytree(artifacts / "ai-review-inputs", destination / "inputs")
-    # Each review artifact may carry only its own seat's read witness.
-    for reviewer in reviewer_ids():
-        for stage, witness in (("review", reviewer), ("critique", None)):
-            shutil.copytree(
-                artifacts / f"ai-review-{stage}-{reviewer}",
-                output,
-                dirs_exist_ok=True,
-                ignore=witness_only_from(witness),
-            )
-    for stage in ("consensus", "post"):
-        shutil.copytree(artifacts / f"ai-review-{stage}", output / stage, dirs_exist_ok=True)
+    try:
+        shutil.copytree(artifacts / "ai-review-inputs", destination / "inputs")
+        # Each review artifact may carry only its own seat's read witness.
+        for reviewer in reviewer_ids():
+            for stage, witness in (("review", reviewer), ("critique", None)):
+                shutil.copytree(
+                    artifacts / f"ai-review-{stage}-{reviewer}",
+                    output,
+                    dirs_exist_ok=True,
+                    ignore=witness_only_from(witness),
+                )
+        for stage in ("consensus", "post"):
+            shutil.copytree(artifacts / f"ai-review-{stage}", output / stage, dirs_exist_ok=True)
+    except FileNotFoundError as exc:
+        # A review or critique job that dies before its upload still leaves the run green.
+        missing = Path(exc.filename).name
+        raise GitHubCanaryError(f"GitHub run {run_id} uploaded no {missing} artifact") from None
     return {"run_id": run_id, "url": run["url"]}
 
 

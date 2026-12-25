@@ -449,6 +449,8 @@ def create_lifecycle(args: argparse.Namespace) -> dict[str, Any]:
     template = candidate_template(args, mock=True)
     source = _raw_file(DEMO_PROJECT, LIFECYCLE_FIXTURE_PATH)
     updated = append_lifecycle_fixture(source, GitLabCanaryError)
+    # Cleanup skips a campaign without state, so record it before the first change.
+    write_state(args.workdir, {"branch": args.branch, "candidate": candidate_identity(args)})
     # Opening the MR starts the first pipeline, so the scenario must exist first.
     set_scenario("blocking")
     return push_candidate_change(
