@@ -78,7 +78,7 @@ Existing branches, all worth keeping:
 | `evidence/chain-a-<R-short>` | real default-model panel (Chain A). One per release. |
 | `evidence/chain-b-<R-short>` | deterministic mock lifecycle (Chain B). One per release. |
 | `evidence/github-lifecycle` | original finding-lifecycle fixture |
-| `evidence/github-revision-race`, `evidence/github-revision-staging`, `evidence/github-manifest-base`, `evidence/github-manifest-head` | SPEC-34 revision-boundary fixtures |
+| `evidence/github-revision-race`, `evidence/github-revision-staging`, `evidence/github-manifest-base`, `evidence/github-manifest-head` | GitHub revision-boundary fixtures |
 | `evidence/p0-template` | template-adoption fixture |
 | `chore/adopt-canonical-workflow-<R-short>` | the repin PR; merged, not squashed |
 

@@ -164,11 +164,6 @@ release instead.
 
 ## Release pull-request checklist
 
-The one-time 3.0.0 cutovers are recorded in the retained
-[exact-pair acceptance](https://github.com/seanleecoder/code-tribunal/blob/v4.0.0/docs/evidence/CONSUMER-PROJECTS.md#exact-pair-30-cutover-acceptance);
-upgrades from older releases follow the
-[3.0 upgrade](../operations.md#upgrade-to-30) and platform installation guides.
-
 Copy this into the release pull-request description. Each item records whether it
 applied, and the review checks the evidence it cites.
 

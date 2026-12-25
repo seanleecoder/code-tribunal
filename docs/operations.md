@@ -94,10 +94,9 @@ source beyond policy, or unnecessary model-authored content in evidence.
 Control cost by selecting models and [panel size](configuration.md#choosing-the-panel),
 setting reviewer timeouts and finding caps, and bounding diff/files/prompt size.
 Every enabled seat runs one review and one critique round; critique cannot be
-disabled. The
-product does not currently provide the proposed per-reviewer token/cost
-accounting, so provider billing remains the authoritative cost source;
-record it per run when collecting live evidence.
+disabled. Code Tribunal does not account for tokens or cost per reviewer, so
+provider billing is the authoritative cost source; record it per run when
+collecting live evidence.
 
 For validation and lifecycle rehearsal without model spend, the deterministic
 mock reviewer (`AI_REVIEW_LOCAL_MOCK=1` with `AI_REVIEW_ALLOW_LOCAL_MOCK=true`,
@@ -250,8 +249,7 @@ retired.
 
 Images predating `refuted` reject a v2 ledger containing that status or human
 disposition. They fail closed; new images continue to read old v2 ledgers.
-Ship the command, state handling, documentation and canary changes together in
-one release. No intermediate reader image establishes a rollback floor: old
+No intermediate reader image establishes a rollback floor: old
 command collectors ignore `refuted` and may replay an earlier recognized command.
 Before any `refuted` command is posted, rollback is unaffected. After one is
 posted, use this procedure while still running the new images:

@@ -34,9 +34,9 @@ cannot stand in for.
 | Posting and state lifecycle on the real platform APIs | canary `lifecycle` (mock reviewers); `test_post.py`, `integration/test_publish_e2e.py`, `integration/test_revision_lifecycle_e2e.py` |
 | Protected-credential withholding on GitLab | canary `hostile`; prepare failing closed without a platform token in `test_input_bundle.py` |
 | GitLab composition audit | `test_verify_pipeline_trust.py`, `test_gitlab_hostile_canary.py` |
-| Snapshot symlink containment (SPEC-31) | `test_input_bundle.py` |
-| Artifact and configuration integrity (SPEC-33) | `test_consensus_integrity.py` |
-| GitHub revision races and the HTTP 406 path (SPEC-34) | `test_input_bundle.py`, `test_github_platform.py`; the windows are too narrow to reproduce live |
+| Snapshot symlink containment | `test_input_bundle.py` |
+| Artifact and configuration integrity | `test_consensus_integrity.py` |
+| GitHub revision races and the HTTP 406 path | `test_input_bundle.py`, `test_github_platform.py`; the windows are too narrow to reproduce live |
 | Stale-head no-op | `test_post.py`; last driven live by the 4.0.0 canary |
 | `refuted` disposition | `integration/test_publish_e2e.py` on both platform fakes; last driven live by the 4.0.0 canary |
 | Below-quorum FYI and the inline-unmappable summary fallback | `integration/test_publish_e2e.py`, `test_post.py` |

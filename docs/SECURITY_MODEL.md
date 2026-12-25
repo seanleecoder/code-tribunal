@@ -235,8 +235,8 @@ rotation changes GitLab bot identity and causes old state to be distrusted.
 Adapter validation pins supported provider endpoints, but the container or
 runner does not enforce a network allowlist. A compromised or misbehaving
 reviewer CLI may reach other destinations. Operators needing a hard egress
-boundary must enforce it at the runner/network layer. This is the open H2 risk
-and must not be described as implemented container isolation.
+boundary must enforce it at the runner/network layer. This risk is open. Do not
+describe endpoint validation as container network isolation.
 
 ### Forks and untrusted workflow changes
 

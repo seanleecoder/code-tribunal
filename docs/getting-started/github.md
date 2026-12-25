@@ -109,8 +109,7 @@ that gives you:
   `blocker` finding posts a thread and `post` still succeeds;
 - it does not cover a run whose `prepare` job never started. `post` is gated on
   `prepare` succeeding, and a pull request that `prepare` declines produces no
-  `post` check at all. Requiring `post` is therefore not equivalent to the
-  deleted gate, which had the same limitation and did not advertise it.
+  `post` check at all.
 
 `Require conversation resolution` is a reasonable repository policy if you want
 posted threads acknowledged before merge, but it is your policy, not a Code

@@ -59,8 +59,8 @@ may lack it. Prepare reports the pipeline type and selected SHA on failure.
 For `web` and `api` reviews, select the MR source ref and supply its IID through
 your trusted composition. Success from an unrelated ref is conditional on local
 object availability and is not a supported provisioning method. Keep the
-[pipeline-variable restrictions](#protect-the-ci-composition); this change grants
-no extra credentials to unprotected refs or forks. Missing source objects or
+[pipeline-variable restrictions](#protect-the-ci-composition); unprotected refs
+and forks receive no protected credentials. Missing source objects or
 invalid bindings fail the pipeline, and a failed merge-train pipeline can remove
 the MR from its train under GitLab's normal behavior.
 
