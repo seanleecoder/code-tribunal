@@ -678,6 +678,21 @@ class CandidateCollectionTests(unittest.TestCase):
                 {witness_path(seat).name: f"review-{seat}" for seat in WITNESSED_REVIEWERS},
             )
 
+    def test_github_names_the_run_and_the_artifact_a_job_never_uploaded(self) -> None:
+        # Both jobs are continue-on-error, so the run still ends with success.
+        with tempfile.TemporaryDirectory() as tmp:
+            artifacts = Path(tmp) / "artifacts"
+            (artifacts / "ai-review-inputs").mkdir(parents=True)
+            with (
+                mock.patch.object(self.github, "await_new_run", return_value=12),
+                mock.patch.object(self.github, "await_success", return_value={"url": "run"}),
+                mock.patch.object(self.github, "download_run", return_value=artifacts),
+                self.assertRaisesRegex(
+                    self.github.StepFailure, "run 12 uploaded no ai-review-review-claude artifact"
+                ),
+            ):
+                self.github.collect_panel("candidate", Path(tmp) / "collected", 10)
+
     def test_gitlab_takes_each_witness_only_from_its_own_review_job(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
