@@ -69,11 +69,18 @@ python3 -m venv .venv
 make consensus-local LOCAL_OUT=/tmp/code-tribunal-demo
 ```
 
-The command builds a contained input bundle from fixtures, runs a mock reviewer,
-computes consensus, and validates the result against the shipped schema. Output
-is written below the selected `LOCAL_OUT` directory. It runs a single reviewer
-seat, so its findings have nothing to corroborate them and land as `fyi`; that is
-the policy working, not a failure.
+The command builds an input bundle from fixtures, runs one mock reviewer, computes
+consensus, and validates the result against the shipped schema. Output is written
+below `LOCAL_OUT`.
+
+The demo runs one of the three review seats and no critics, so this output is
+expected:
+
+- `Review health: re-run recommended`, with five jobs reported as "no outcome
+  delivered". They were never started.
+- One finding with the decision `fyi`, because no second reviewer supported it.
+
+The demo succeeded if `make` exits without an error.
 
 For contributor setup and all quality checks, see
 [development setup](docs/development/setup.md).

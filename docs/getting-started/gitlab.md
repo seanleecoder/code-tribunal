@@ -59,8 +59,8 @@ may lack it. Prepare reports the pipeline type and selected SHA on failure.
 For `web` and `api` reviews, select the MR source ref and supply its IID through
 your trusted composition. Success from an unrelated ref is conditional on local
 object availability and is not a supported provisioning method. Keep the
-[pipeline-variable restrictions](#protect-the-ci-composition); this change grants
-no extra credentials to unprotected refs or forks. Missing source objects or
+[pipeline-variable restrictions](#protect-the-ci-composition); unprotected refs
+and forks receive no protected credentials. Missing source objects or
 invalid bindings fail the pipeline, and a failed merge-train pipeline can remove
 the MR from its train under GitLab's normal behavior.
 
@@ -193,7 +193,8 @@ prove protected-variable behavior in a particular GitLab deployment.
 ## Update or roll back
 
 Change the template SHA only after reviewing the target revision and its image
-pins. Upgrading from a release before 3.0 follows the
+pins. Read the **Upgrade** section of every release in between in the
+[changelog](../../CHANGELOG.md) first. Upgrading from a release before 3.0 follows the
 [3.0 upgrade](../operations.md#upgrade-to-30). A rollback restores the previous
 template SHA and reruns prepare; never feed artifacts created by one source or
 configuration into another. Some rollbacks need

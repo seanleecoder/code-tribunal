@@ -8,6 +8,9 @@ records the complete immutable configuration in the input manifest. Review,
 critique, consensus and post consume that configuration without reading YAML or
 reapplying environment overrides. Credentials stay outside it.
 
+If prepare rejected a setting after an upgrade, see
+[settings rejected after an upgrade](#settings-rejected-after-an-upgrade).
+
 ## YAML keys
 
 Defaults below are the shipped defaults. A custom configuration
@@ -284,7 +287,7 @@ artifacts.
 | `AI_REVIEW_OPENCODE_MODEL` | YAML model | Same. |
 | `AI_REVIEW_CLAUDE_EFFORT` | `low` (YAML) | Closed effort enum, or `unset`; see [effort inheritance and clearing](#effort-inheritance-and-clearing). |
 | `AI_REVIEW_CODEX_EFFORT` | `low` (YAML) | Closed enum; `low`, `medium`, `high`, `xhigh`, and `max` reach Codex as `model_reasoning_effort`, or `unset`; see [effort inheritance and clearing](#effort-inheritance-and-clearing). The selected model route must accept the level; forwarding does not probe provider compatibility. |
-| `AI_REVIEW_OPENCODE_EFFORT` | `low` (YAML) | Closed enum; `low`, `medium`, `high`, `xhigh`, and `max` reach OpenCode unchanged as `reasoningEffort`, or `unset`; see [effort inheritance and clearing](#effort-inheritance-and-clearing). The selected model route must accept the forwarded level; provider rejection fails the reviewer. |
+| `AI_REVIEW_OPENCODE_EFFORT` | `low` (YAML) | Closed enum; `low`, `medium`, `high`, `xhigh`, and `max` reach OpenCode unchanged as `reasoning.effort`, or `unset`; see [effort inheritance and clearing](#effort-inheritance-and-clearing). The selected model route must accept the forwarded level; provider rejection fails the reviewer. |
 | `AI_REVIEW_POSTING_MODE` | YAML | `gitlab_discussions` or `github_reviews`. |
 | `AI_REVIEW_MANUAL` | unset | CI trigger control; only exact `true` selects manual behavior. |
 | `AI_REVIEW_GITHUB_BOT_LOGIN` | `github-actions[bot]` in canonical workflow | Expected author of the GitHub summary comment that holds review state. |
@@ -293,8 +296,9 @@ artifacts.
 
 Missing, empty, and whitespace-only effort variables inherit YAML effort, and so
 do model-only overrides: changing only `AI_REVIEW_CODEX_MODEL` retains the
-shipped `low`. The trimmed, lowercase value `unset` removes YAML effort for
-Claude, Codex, and OpenCode, so the adapter omits the provider setting. It is an
+shipped `low`. The exact value `unset`, in lowercase and ignoring surrounding
+whitespace, removes YAML effort for Claude, Codex, and OpenCode, so the adapter
+omits the provider setting. Other spellings such as `Unset` are rejected. It is an
 instruction to resolve effort to null before validation, never a provider effort value:
 YAML `effort: unset` is invalid.
 
@@ -351,7 +355,8 @@ setting one has no effect, because an ambient value is overridden rather than
 rejected. Native Anthropic routing is not supported.
 
 Prepare rejects unsupported `AI_REVIEW_` names, including typos and removed
-controls, with one unknown-variable diagnostic. Migration instructions are [below](#migrate-to-30).
+controls, with one unknown-variable diagnostic. See
+[settings rejected after an upgrade](#settings-rejected-after-an-upgrade).
 
 ### Template and internal runtime variables
 
@@ -401,7 +406,6 @@ surface.
 | `AI_REVIEW_CLAUDE_NPM_PACKAGE` | Pinned Claude package name during image build. |
 | `AI_REVIEW_CODEX_NPM_PACKAGE` | Pinned Codex package name during image build. |
 | `AI_REVIEW_OPENCODE_NPM_PACKAGE` | Pinned OpenCode package name during image build. |
-| `AI_REVIEW_ROOT_DIR` | Internal shell path to the implementation root. |
 
 ## Stage visibility and integrity
 
@@ -421,6 +425,18 @@ cannot alter the prepared roster, model, budget, platform or policy.
 
 The digest detects mixed or corrupt artifacts; it does not authenticate a writer
 that already controls a trusted job. Trusted CI delivery remains the boundary.
+
+## Settings rejected after an upgrade
+
+Prepare rejects settings that a newer release removed. The
+[changelog](../CHANGELOG.md) lists what to change under **Upgrade** for each
+release; read every release between your old and new versions.
+
+| Rejected setting | What to follow |
+|---|---|
+| `reviewers.cursor`, `AI_REVIEW_CURSOR_MODEL`, or `cursor` in `AI_REVIEW_REVIEWERS` | [5.0.0 upgrade](../CHANGELOG.md#500---2026-12-24) |
+| A `schema_version` other than `review_config.v4`, or a key removed in 3.0 | [Migrate to 3.0](#migrate-to-30) |
+| Anything else | Check the spelling against the tables on this page, then the changelog |
 
 ## Migrate to 3.0
 

@@ -51,10 +51,19 @@ Use the [ADR source-of-truth map](docs/decisions/0003-product-invariants-and-com
 Do not create a parallel registry, schema, normalization seam, decision function,
 workflow authority, or release ledger.
 
+Settled, rejected and deferred decisions are in
+[docs/improvement-specs/README.md](docs/improvement-specs/README.md); check it
+before proposing work.
+
 The supported public surface is narrow, and private Python seams are not part of
 it: see the
 [compatibility boundary](docs/development/architecture.md#compatibility-boundary).
 Refactor or delete a private seam rather than preserving a wrapper for it.
+
+Runtime errors name [configuration](docs/configuration.md),
+[v1 ledger conversion](docs/operations.md#convert-a-v1-ledger) and
+[missing ledger repair](docs/operations.md#missing-ledger-repair); if you move
+one, update the message too.
 
 Register every temporary alias, decoder, tombstone, old/new dual path, or feature
 flag in [temporary compatibility](docs/development/temporary-compatibility.md),

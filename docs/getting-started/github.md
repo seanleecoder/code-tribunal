@@ -109,8 +109,7 @@ that gives you:
   `blocker` finding posts a thread and `post` still succeeds;
 - it does not cover a run whose `prepare` job never started. `post` is gated on
   `prepare` succeeding, and a pull request that `prepare` declines produces no
-  `post` check at all. Requiring `post` is therefore not equivalent to the
-  deleted gate, which had the same limitation and did not advertise it.
+  `post` check at all.
 
 `Require conversation resolution` is a reasonable repository policy if you want
 posted threads acknowledged before merge, but it is your policy, not a Code
@@ -143,7 +142,8 @@ project has proven live, and its limits, is indexed in the
 ## Update or roll back
 
 Update the caller's `uses:` SHA to one reviewed Code Tribunal release commit.
-Both images and the implementation move together. Upgrading from a release
+Both images and the implementation move together. Read the **Upgrade** section of
+every release in between in the [changelog](../../CHANGELOG.md) first. Upgrading from a release
 before 3.0 follows the [3.0 upgrade](../operations.md#upgrade-to-30). To roll
 back, restore the previous caller SHA and rerun against a fresh PR revision;
 do not reuse old prepare/reviewer artifacts across versions. Some rollbacks need

@@ -78,7 +78,7 @@ Existing branches, all worth keeping:
 | `evidence/chain-a-<R-short>` | real default-model panel (Chain A). One per release. |
 | `evidence/chain-b-<R-short>` | deterministic mock lifecycle (Chain B). One per release. |
 | `evidence/github-lifecycle` | original finding-lifecycle fixture |
-| `evidence/github-revision-race`, `evidence/github-revision-staging`, `evidence/github-manifest-base`, `evidence/github-manifest-head` | SPEC-34 revision-boundary fixtures |
+| `evidence/github-revision-race`, `evidence/github-revision-staging`, `evidence/github-manifest-base`, `evidence/github-manifest-head` | GitHub revision-boundary fixtures |
 | `evidence/p0-template` | template-adoption fixture |
 | `chore/adopt-canonical-workflow-<R-short>` | the repin PR; merged, not squashed |
 
@@ -88,8 +88,8 @@ control, so continuing it with the mock opens a new discussion instead of updati
 one.
 
 PRs #9, #10, #14, #18 and #25 were closed on 2026-11-15, before the 3.1.0
-adoption. Each keeps its branch, comments and **v1** state ledger. A 3.x image
-refuses that ledger, so [convert it](../operations.md#convert-a-v1-ledger)
+adoption. Each keeps its branch, comments and **v1** state ledger. Current images
+refuse that ledger, so [convert it](../operations.md#convert-a-v1-ledger)
 before reopening one.
 
 ### Threads that must not be deleted

@@ -10,6 +10,23 @@ body:
       description: What happened?
     validations:
       required: true
+  - type: input
+    id: version
+    attributes:
+      label: Release tag or commit
+      placeholder: v5.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - GitHub
+        - GitLab
+        - Local
+    validations:
+      required: true
   - type: dropdown
     id: stage
     attributes:
