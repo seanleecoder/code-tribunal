@@ -575,6 +575,7 @@ for event in [
         self.assertNotIn("evil.com", cli_env)
         self.assertIn("ANTHROPIC_AUTH_TOKEN=sk-or-v1-test", cli_env)
         self.assertNotIn("ANTHROPIC_API_KEY=anthropic-test-key", cli_env)
+        self.assertIn("DISABLE_TELEMETRY=1", cli_env.splitlines())
 
     def test_all_transports_accept_compact_nonempty_review_and_critique(self) -> None:
         for seat, cli in [

@@ -132,6 +132,9 @@ REVIEWERS: Mapping[str, ReviewerDefinition] = MappingProxyType(
             environment=(
                 ("ANTHROPIC_AUTH_TOKEN", "{OPENROUTER_API_KEY}"),
                 ("ANTHROPIC_MODEL", "{model}"),
+                # Claude Code sends usage metrics to Anthropic by default. This also
+                # stops it fetching feature flags.
+                ("DISABLE_TELEMETRY", "1"),
             ),
         ),
         "codex": _definition(
