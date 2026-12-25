@@ -73,7 +73,7 @@ from the package at all.
 | `adapter_process.py` | Adapter subprocess lifecycle and environment | no |
 | `reviewer_setup.py` | Registry-declared CLI arguments, isolated state, snapshot workspaces, schema transport, and Claude's build-time acceptance probe | no |
 | `adapter_artifacts.py` | Redacted parse/timeout diagnostic writing | no |
-| `outcomes.py` | Shared stage outcome loading and run/config/filename admission | no |
+| `outcomes.py` | Shared stage outcome loading and run/config/filename admission | **never** |
 | `opencode_client.py` | The OpenCode seat, launched by the runner as a module: native v2 config, isolated server environment and the authenticated loopback session client | no |
 
 These rules are worth stating because breaking them is silent:

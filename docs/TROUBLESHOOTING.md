@@ -41,6 +41,13 @@ credentials or sensitive model content into issues.
   `reviewers.<name>.critique_timeout_seconds` for critique.
 - `config_error`: configuration or an environment override failed strict
   validation.
+- `internal_error`: the adapter runner failed unexpectedly.
+- `unusable`: the review succeeded, but every finding it reported was rejected
+  during normalization. Shown in the review health only.
+- `skipped`: the seat was not enabled, so its CLI did not start. This cannot
+  happen while a panel needs all three seats.
+- `missing`: no outcome was delivered, usually because the job was cancelled or
+  reached the CI time limit. Shown in the review health only.
 
 One failed seat normally degrades the panel. Zero usable seats or evidence
 integrity failure stops consensus.
@@ -78,8 +85,8 @@ reviewer ID for review and `critique-<reviewer>` for critique:
 - `out/status/<stem>-parse-debug.txt` — bounded head/tail preview of
   stdout and stderr, useful for a first look.
 - `out/status/<stem>-parse-raw-stdout.txt` — the complete adapter
-  stdout, bounded at 2 MiB. Read this one when the preview's elided middle is
-  where the answer should have been; its newline structure is intact, so a
+  stdout, bounded at 2,097,152 characters. Read this one when the preview's elided
+  middle is where the answer should have been; its newline structure is intact, so a
   stream can be replayed or reused as a test fixture directly.
 
 Timeouts write the same pair with `timeout` instead of `parse` in the names,

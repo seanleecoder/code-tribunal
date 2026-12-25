@@ -9,8 +9,8 @@ Artifacts from different runs or effective configurations must never be mixed.
 | `inputs/mr.diff` | prepare | prompt rendering, anchoring | complete bounded diff for one verified revision; no standalone schema |
 | `inputs/repo_snapshot/` | prepare | reviewers | contained regular files/directories; no symlinks or special files |
 | `inputs/prior_decisions.json` | prepare | prompt rendering | compact settled/open history derived from authenticated state; `prior_decisions.v1` inline contract |
-| `out/status/<stem>-parse-debug.txt` | adapter runner on parse/validation failure | operator | redacted bounded head/tail previews, newline structure preserved; diagnostic text, no schema |
-| `out/status/<stem>-parse-raw-stdout.txt` | adapter runner on parse/validation failure | operator | complete redacted adapter stdout, bounded at 2 MiB with an explicit truncation marker; diagnostic text, no schema |
+| `out/status/<stem>-<kind>-debug.txt` | adapter runner on parse or validation failure, timeout, or a nonzero exit with output | operator | redacted bounded head/tail previews, newline structure preserved; diagnostic text, no schema |
+| `out/status/<stem>-<kind>-raw-stdout.txt` | adapter runner on parse or validation failure, timeout, or a nonzero exit with output | operator | complete redacted adapter stdout, bounded at 2,097,152 characters with an explicit truncation marker; diagnostic text, no schema |
 | `out/findings/<reviewer>.json` | reviewer adapter | consensus/critique | [`finding_batch.schema.json`](../../ai-review/schemas/finding_batch.schema.json) |
 | `out/pooled_findings/<reviewer>.json` | critique preparation | operator | `pooled_findings.v2`, no standalone schema; audit copy of the pool and short-ID mapping held in runner memory |
 | `out/critiques/<reviewer>.json` | critic adapter | consensus | [`critique_batch.schema.json`](../../ai-review/schemas/critique_batch.schema.json) |
@@ -83,9 +83,10 @@ exact run/config bindings, including failures. Missing outcomes remain missing
 and degrade health; malformed present outcomes fail integrity validation. There
 are no status JSON mirrors or persisted eligibility flags. If the runner cannot
 admit the manifest binding, it emits a bounded diagnostic and no outcome.
-`out/status/` contains only redacted parse/timeout text diagnostics, which are
-never reloaded as evidence. The diagnostic stem is the reviewer ID for review
-and `critique-<reviewer>` for critique; timeouts use `timeout` instead of `parse`.
+`out/status/` contains only redacted parse, timeout and exit text diagnostics,
+which are never reloaded as evidence. The diagnostic stem is the reviewer ID for
+review and `critique-<reviewer>` for critique; `<kind>` is `parse`, `timeout` or
+`exit`.
 
 In the canonical GitLab template, prepare/review/critique artifacts expire after
 seven days; consensus/post evidence expires after 30 days. GitHub retention
