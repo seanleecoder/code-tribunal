@@ -149,7 +149,9 @@ Uninstall instructions are in the platform getting-started guides.
 
 ## Upgrades and rollbacks
 
-Version-specific procedures. Ordinary pin updates and rollbacks are covered
+Before any upgrade, read the **Upgrade** section of every release between your
+version and the target in the [changelog](../CHANGELOG.md). The procedures below
+cover only the cases that need more than that. Ordinary pin updates and rollbacks are covered
 under [rollback and cleanup](#rollback-and-cleanup) and in the platform
 getting-started guides.
 
@@ -159,12 +161,12 @@ Releases after 3.1.1 do not carry the 3.0 upgrade procedure or the offline v1
 state converter. A deployment still on 2.x or earlier first follows the
 [3.0 upgrade](https://github.com/seanleecoder/code-tribunal/blob/v3.1.1/docs/operations.md#upgrade-to-30)
 in the 3.1.1 documentation, including its state migration and rollback, and then
-moves to the current release. On a deployment already on 3.x, a change request
+moves to the current release. On a deployment already on 3.0 or later, a change request
 with a v1 ledger needs only [convert a v1 ledger](#convert-a-v1-ledger).
 
 ### Convert a v1 ledger
 
-On a deployment already on 3.x, a change request can still hold a v1 ledger, for
+On a deployment already on 3.0 or later, a change request can still hold a v1 ledger, for
 example a change last reviewed before the 3.0 cutover and reopened later.
 Prepare and post stop with `state is v1`, also for the 2.1.x layout with a
 separate summary and v1 state note. Convert only that change's ledger:
@@ -179,8 +181,8 @@ separate summary and v1 state note. Convert only that change's ledger:
 3. Rerun from prepare on the existing deployment.
 
 Do not run the full 3.0 upgrade or its rollback for this. They replace the
-workflow and image pins, and restoring a saved v1 ledger under 3.x leaves state
-that 3.x rejects. If the conversion is abandoned, restore the exported bodies;
+workflow and image pins, and restoring a saved v1 ledger under 3.0 or later leaves
+state that those releases reject. If the conversion is abandoned, restore the exported bodies;
 the change stays refused, as it was before.
 
 ### State ledger

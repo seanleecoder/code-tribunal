@@ -8,6 +8,9 @@ records the complete immutable configuration in the input manifest. Review,
 critique, consensus and post consume that configuration without reading YAML or
 reapplying environment overrides. Credentials stay outside it.
 
+If prepare rejected a setting after an upgrade, see
+[settings rejected after an upgrade](#settings-rejected-after-an-upgrade).
+
 ## YAML keys
 
 Defaults below are the shipped defaults. A custom configuration
@@ -351,7 +354,8 @@ setting one has no effect, because an ambient value is overridden rather than
 rejected. Native Anthropic routing is not supported.
 
 Prepare rejects unsupported `AI_REVIEW_` names, including typos and removed
-controls, with one unknown-variable diagnostic. Migration instructions are [below](#migrate-to-30).
+controls, with one unknown-variable diagnostic. See
+[settings rejected after an upgrade](#settings-rejected-after-an-upgrade).
 
 ### Template and internal runtime variables
 
@@ -421,6 +425,18 @@ cannot alter the prepared roster, model, budget, platform or policy.
 
 The digest detects mixed or corrupt artifacts; it does not authenticate a writer
 that already controls a trusted job. Trusted CI delivery remains the boundary.
+
+## Settings rejected after an upgrade
+
+Prepare rejects settings that a newer release removed. The
+[changelog](../CHANGELOG.md) lists what to change under **Upgrade** for each
+release; read every release between your old and new versions.
+
+| Rejected setting | What to follow |
+|---|---|
+| `reviewers.cursor`, `AI_REVIEW_CURSOR_MODEL`, or `cursor` in `AI_REVIEW_REVIEWERS` | [5.0.0 upgrade](../CHANGELOG.md#500---2026-12-24) |
+| A `schema_version` other than `review_config.v4`, or a key removed in 3.0 | [Migrate to 3.0](#migrate-to-30) |
+| Anything else | Check the spelling against the tables on this page, then the changelog |
 
 ## Migrate to 3.0
 

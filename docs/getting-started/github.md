@@ -143,7 +143,8 @@ project has proven live, and its limits, is indexed in the
 ## Update or roll back
 
 Update the caller's `uses:` SHA to one reviewed Code Tribunal release commit.
-Both images and the implementation move together. Upgrading from a release
+Both images and the implementation move together. Read the **Upgrade** section of
+every release in between in the [changelog](../../CHANGELOG.md) first. Upgrading from a release
 before 3.0 follows the [3.0 upgrade](../operations.md#upgrade-to-30). To roll
 back, restore the previous caller SHA and rerun against a fresh PR revision;
 do not reuse old prepare/reviewer artifacts across versions. Some rollbacks need

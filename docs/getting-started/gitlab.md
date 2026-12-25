@@ -193,7 +193,8 @@ prove protected-variable behavior in a particular GitLab deployment.
 ## Update or roll back
 
 Change the template SHA only after reviewing the target revision and its image
-pins. Upgrading from a release before 3.0 follows the
+pins. Read the **Upgrade** section of every release in between in the
+[changelog](../../CHANGELOG.md) first. Upgrading from a release before 3.0 follows the
 [3.0 upgrade](../operations.md#upgrade-to-30). A rollback restores the previous
 template SHA and reruns prepare; never feed artifacts created by one source or
 configuration into another. Some rollbacks need

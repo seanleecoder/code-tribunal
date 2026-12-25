@@ -88,8 +88,8 @@ control, so continuing it with the mock opens a new discussion instead of updati
 one.
 
 PRs #9, #10, #14, #18 and #25 were closed on 2026-11-15, before the 3.1.0
-adoption. Each keeps its branch, comments and **v1** state ledger. A 3.x image
-refuses that ledger, so [convert it](../operations.md#convert-a-v1-ledger)
+adoption. Each keeps its branch, comments and **v1** state ledger. Current images
+refuse that ledger, so [convert it](../operations.md#convert-a-v1-ledger)
 before reopening one.
 
 ### Threads that must not be deleted
