@@ -8,6 +8,12 @@ versioning. Entries before 3.0.0 are in the
 
 ## [Unreleased]
 
+### Changed
+
+- The Claude reviewer no longer sends Claude Code usage metrics to Anthropic. The
+  runner now sets `DISABLE_TELEMETRY=1` for it, which also stops Claude Code from
+  fetching feature flags.
+
 ## [5.0.0] - 2026-12-24
 
 ### Removed

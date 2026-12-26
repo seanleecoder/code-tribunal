@@ -383,6 +383,7 @@ override them in merge-request-controlled configuration.
 | `AI_REVIEW_STAGE` | `review` or `critique` inside dispatch. |
 | `AI_REVIEW_MODEL` | Effective model passed to one adapter. |
 | `ANTHROPIC_BASE_URL` | Pinned Claude egress route, set by the runner to `https://openrouter.ai/api` (OpenRouter's Anthropic-compatible base — the Claude CLI has no other endpoint knob). Not read from the environment; an ambient value is overridden. |
+| `DISABLE_TELEMETRY` | Set to `1` by the runner for Claude, so that Claude Code sends no [usage metrics](https://code.claude.com/docs/en/data-usage) to Anthropic. Not read from the environment. |
 | `OPENROUTER_BASE_URL` | Pinned Codex egress route, set by the runner to `https://openrouter.ai/api/v1`. Not read from the environment; an ambient value is overridden. OpenCode reads no endpoint variable: the same constant is a literal in its generated configuration. |
 | `AI_REVIEW_EFFORT` | Effective effort passed to one adapter. |
 | `AI_REVIEW_RENDERED_PROMPT` | Prompt file path passed to one adapter. |
