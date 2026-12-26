@@ -9,9 +9,10 @@ because GitHub does not expose provider secrets to them.
 - GitHub Actions enabled for the repository.
 - Permission to add workflow files, Actions secrets and variables, and branch
   protection or rulesets.
-- An OpenRouter API key.
-- A reviewed Code Tribunal commit or release whose workflow and image digests
-  you intend to trust.
+- An OpenRouter API key. Reviews send source code to
+  OpenRouter and the model providers; read
+  [data flow](../SECURITY_MODEL.md#data-flow) first.
+- The commit of a [verified release](README.md#find-and-verify-a-release).
 
 ## Install the workflow
 
@@ -45,9 +46,9 @@ jobs:
     secrets: inherit
 ```
 
-Replace `FULL_RELEASE_COMMIT_SHA` with the full commit of a reviewed, signed
-release that contains the reusable workflow. That commit pins the actions and
-both container images. Do not use an unreviewed PR branch or change the caller
+Replace `FULL_RELEASE_COMMIT_SHA` with the commit of a
+[verified release](README.md#find-and-verify-a-release). That commit pins the
+actions and both container images. Do not use an unreviewed PR branch or change the caller
 to `pull_request_target`. Allow the reusable workflow in your repository's
 Actions settings.
 
@@ -94,6 +95,11 @@ Runtime reviewer and policy variables are listed in the
 [environment reference](../configuration.md#environment-variables). Leave them
 unset for shipped defaults. State-load failures always stop prepare.
 
+The shipped default models are inexpensive ones for checking that the installation
+works. Before you rely on the reviews, choose a
+[production profile](../configuration.md#production-modeleffort-recommendations) and
+set both the model and the effort for every seat.
+
 ## Branch protection
 
 **Code Tribunal is informational and requires no status check.** It publishes
@@ -138,6 +144,8 @@ Check the health headline to tell a clean change from a panel that lost seats.
 Use [troubleshooting](../TROUBLESHOOTING.md) if a job is quiet or fails. What the
 project has proven live, and its limits, is indexed in the
 [evidence index](../evidence/README.md).
+
+Point developers to [reading a review](../reading-a-review.md).
 
 ## Update or roll back
 

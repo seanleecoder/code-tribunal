@@ -5,10 +5,35 @@ Install Code Tribunal with a direct include and
 
 ## Prerequisites
 
-- A protected template project containing `ai-review/ci/review.gitlab-ci.yml`.
-- The full 40-character commit SHA of the reviewed template revision.
+- A [verified release](README.md#find-and-verify-a-release).
+- Permission to create a GitLab project for the template.
 - Permission to configure protected CI/CD variables and merge-request settings.
-- An OpenRouter API key and a GitLab project access token with `api` scope.
+- An OpenRouter API key. Reviews send source code to
+  OpenRouter and the model providers; read
+  [data flow](../SECURITY_MODEL.md#data-flow) first.
+- A GitLab project access token with `api` scope.
+
+## Create the template project
+
+The template lives in its own GitLab project, so that people who open merge
+requests cannot change it.
+
+1. Create a project, for example `org/code-tribunal-ci`. Protect its default
+   branch and let only trusted maintainers push or merge. Everyone who runs
+   consumer pipelines needs read access.
+2. In your verified clone, clone the new project next to it and copy the template
+   to the same path there. Replace the example URL with your project's:
+
+   ```bash
+   git clone https://gitlab.example.com/org/code-tribunal-ci.git ../code-tribunal-ci
+   mkdir -p ../code-tribunal-ci/ai-review/ci
+   git show "${TAG:?set TAG to the release you verified}:ai-review/ci/review.gitlab-ci.yml" \
+     > ../code-tribunal-ci/ai-review/ci/review.gitlab-ci.yml
+   ```
+
+3. Commit it unchanged and push. Note the full commit SHA **of the template
+   project**, not of the Code Tribunal release. The include and the audit command
+   below both need it.
 
 ## Install the direct include
 
@@ -133,6 +158,7 @@ In **Settings → CI/CD → Variables**, configure:
 | `OPENROUTER_API_KEY` | yes | yes | yes | Reviewer provider calls |
 | `GITLAB_TOKEN` | yes | yes | yes | Prepare, discussions, state, and commands |
 | `AI_REVIEW_REVIEWERS` | no | yes | optional | Leave unset. A panel needs all three seats, so the only accepted roster is `claude,codex,opencode`, which is the default |
+| `AI_REVIEW_MANUAL` | no | yes | optional | Exact `true` makes `prepare_ai_review` an optional manual job in merge-request pipelines, so the review waits until someone starts it. Supported `web` and `api` pipelines start the review automatically when the caller supplies `CI_MERGE_REQUEST_IID` |
 
 For automatic MR reviews, enable **Allow merge request pipelines to access
 protected variables and runners** under **Settings → CI/CD → Variables**.
@@ -149,6 +175,11 @@ GitLab variable precedence can override the template's
 `AI_REVIEW_ALLOW_LOCAL_MOCK` on the project. State-load failures always stop
 prepare.
 
+The shipped default models are inexpensive ones for checking that the installation
+works. Before you rely on the reviews, choose a
+[production profile](../configuration.md#production-modeleffort-recommendations) and
+set both the model and the effort for every seat.
+
 ## Merge-request settings
 
 **Code Tribunal is informational and requires no merge check.** It publishes
@@ -161,7 +192,8 @@ job green. If you would rather a publication failure not block, the consuming
 project can mark the job `allow_failure: true`.
 
 Setting `AI_REVIEW_MANUAL` to exact `true` makes the entry job non-blocking
-manual, so the review may not run at all on a given merge request.
+manual in merge-request pipelines, so the review may not run at all on a given
+merge request.
 
 Requiring unresolved threads to be resolved before merge is a supported project
 policy if you want posted threads acknowledged, but it is your policy — the
@@ -189,6 +221,8 @@ Check the health headline to tell a clean change from a panel that lost seats.
 Before a production rollout, execute the hostile-MR checklist in the
 [evidence runbook](../evidence/RUNBOOK.md#gitlab-hostile-mr-checklist). Repository-only tests do not
 prove protected-variable behavior in a particular GitLab deployment.
+
+Point developers to [reading a review](../reading-a-review.md).
 
 ## Update or roll back
 

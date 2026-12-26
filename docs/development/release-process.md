@@ -186,7 +186,8 @@ applied, and the review checks the evidence it cites.
 - [ ] **Body-format refresh:** when the rendered inline body or its marker changes
   for an unchanged finding (the `render_body_hostile.json` golden changes), one
   [refresh run](../evidence/RUNBOOK.md#body-format-refresh) against a bot thread
-  in the previous format, authored by a released image.
+  in the previous format, authored by a released image. Update the
+  [example](../reading-a-review.md#example) if the visible format changed.
 - [ ] **Effort routes:** when effort profiles change, the effort-route check from
   the [evidence runbook](../evidence/RUNBOOK.md#effort-routes-and-the-three-seat-default-smoke).
 - [ ] **Three-seat default smoke:** when the default roster or a default model

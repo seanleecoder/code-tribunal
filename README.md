@@ -12,6 +12,8 @@ pipeline reports whether review publication succeeded.
 
 > **LLMs propose. Deterministic code decides.**
 
+See an [example review](docs/reading-a-review.md#example).
+
 The supported distribution is the digest-pinned OCI images together with the
 GitLab CI template and GitHub reusable workflow in this repository. The Python
 source is internal container implementation, not a supported Python package or API.
@@ -25,6 +27,14 @@ source is internal container implementation, not a supported Python package or A
   seats, and a panel needs all three.
 - Deterministic consensus, persistent finding state, inline and summary
   posting, and human disposition commands.
+
+## Where your code goes
+
+Reviews send your diff, and any repository file a reviewer opens, to
+[OpenRouter](https://openrouter.ai) and on to the model providers. You need an
+OpenRouter account, and its terms and the providers' terms apply. Read
+[data flow](docs/SECURITY_MODEL.md#data-flow) before using Code Tribunal on
+private code.
 
 ## Important limitations
 
@@ -89,6 +99,7 @@ For contributor setup and all quality checks, see
 
 | Goal | Document |
 |---|---|
+| Understand a review of your change | [Reading a review](docs/reading-a-review.md) |
 | Install on GitHub | [GitHub getting started](docs/getting-started/github.md) |
 | Install on GitLab | [GitLab getting started](docs/getting-started/gitlab.md) |
 | Configure reviewers and policy | [Configuration reference](docs/configuration.md) |
