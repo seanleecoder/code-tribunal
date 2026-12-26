@@ -27,16 +27,23 @@ OpenRouter, which passes the request to the provider of the configured model.
 The snapshot leaves out `.git` and the
 [agent configuration files](#repository-snapshot-containment). On GitHub, the
 artifact upload also drops hidden files and folders, whose names start with a dot;
-changes to them still appear in the diff. Nothing else is filtered: a secret
-committed to the repository can be read and sent. Redaction covers logs,
-diagnostics and posted comments, not what reviewers send. The prompt does not
-contain the change's title, description or discussion, or any platform token.
+changes to them still appear in the diff. Nothing else is filtered.
+
+A secret committed to the repository can be read and sent. Code Tribunal
+applies secret redaction to its logs, diagnostics and the visible text of
+posted comments. Model requests, finding and critique artifacts, and the
+review state embedded in the summary comment can contain unredacted text.
+
+The prompt does not contain the change's title, description or discussion, or any
+platform token.
 
 Your GitHub or GitLab instance also stores:
 
 - **CI artifacts:** the diff, the snapshot, findings, critiques and redacted
   diagnostics. See [retention](reference/artifacts-and-schemas.md).
-- **Comments:** posted findings, and the review state inside the summary comment.
+- **Posted comments:** findings and a summary with embedded review state. The state
+  stores finding titles and anchor metadata such as file paths, symbols and diff
+  hunk headers as base64url-encoded JSON.
 
 Code Tribunal does not control:
 
