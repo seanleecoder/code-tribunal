@@ -14,7 +14,7 @@ from unittest.mock import patch
 import ai_review.post as post_module
 import ai_review.posting as posting_module
 from ai_review.anchors import context_hash_from_unified_diff
-from ai_review.canonical import stable_json_hash
+from ai_review.canonical import canonical_json_text, stable_json_hash
 from ai_review.config import (
     CONFIG_SCHEMA_VERSION,
     ConfigError,
@@ -53,6 +53,8 @@ from support.fake_post_client import (  # noqa: E402
 )
 from support.post_case import PostCase  # noqa: E402
 
+# A made-up value in a shape the redactor recognizes.
+_FAKE_TOKEN = "ghp_" + "A1b2C3d4" * 5
 _REPO_CONFIG = Path(__file__).resolve().parents[2] / "config" / "review.yaml"
 _GOLDEN_CONSENSUS = (
     Path(__file__).resolve().parents[1]
@@ -1478,8 +1480,84 @@ class PostTests(PostCase):
         self.assertEqual(result["updated_discussions"], 1)
         self.assertEqual(result["created_discussions"], 0)
         state_after = decode_state_note_body(client.updated_mr_notes[-1]["body"])
-        self.assertEqual(state_after["records"][0]["anchor"], group["representative_anchor"])
+        self.assertEqual(
+            state_after["records"][0]["anchor"],
+            {
+                key: value
+                for key, value in group["representative_anchor"].items()
+                if key != "symbol"
+            },
+        )
         validate_instance(result, "post_result.schema.json")
+
+    def test_new_ledger_stores_no_secret_from_title_or_source_text(self) -> None:
+        consensus = self._consensus()
+        group = consensus["groups"][0]
+        group["title"] = f"Token {_FAKE_TOKEN} is committed"
+        group["representative_anchor"].update(
+            hunk_header=f"@@ -1,0 +2,1 @@ def login({_FAKE_TOKEN})",
+            symbol=f"login_{_FAKE_TOKEN}",
+        )
+        client = FakePostClient("head")
+
+        post_consensus(client, self._config(), self._manifest("head"), consensus)
+
+        state = decode_state_note_body(client.mr_notes[-1]["body"])
+        self.assertNotIn(_FAKE_TOKEN, canonical_json_text(state))
+        self.assertEqual(state["records"][0]["title"], "Token [REDACTED] is committed")
+
+    def test_existing_ledger_is_cleaned_and_still_matches_its_thread(self) -> None:
+        # Paths stay exact: the context-hash match compares them, and ordinary
+        # names such as this one resemble an ``sk-`` key to the redactor.
+        path = "docs/task-force-reporting-guidelines.md"
+        consensus = self._consensus()
+        group = consensus["groups"][0]
+        anchor = {
+            **self._anchor_with_context(2, self._single_line_diff(2)),
+            "old_path": path,
+            "new_path": path,
+        }
+        group["representative_anchor"] = anchor
+        group["match_keys"] = {
+            "path_keys": [path],
+            "category": group["category"],
+            "context_hashes": [anchor["context_hash"]],
+        }
+        gone = "e" * 64
+        state = self._state_with_records(
+            [
+                self._state_record(group, issue_id="c" * 64, source_ids=["d" * 64]),
+                self._state_record(
+                    group, issue_id=gone, source_ids=["f" * 64], discussion_id="gone-discussion"
+                ),
+            ]
+        )
+        # Restore what earlier releases stored, including for a record that no
+        # longer matches any finding.
+        state["records"][0]["aliases"]["context_hashes"] = [anchor["context_hash"]]
+        for record in state["records"]:
+            record["title"] = f"Token {_FAKE_TOKEN}"
+            record["anchor"] = {
+                **anchor,
+                "hunk_header": f"@@ -1 +2 @@ {_FAKE_TOKEN}",
+                "symbol": _FAKE_TOKEN,
+            }
+        client = StatePostClient("head", state)
+
+        result = post_consensus(
+            client,  # type: ignore[arg-type]
+            self._config(),
+            self._manifest("head"),
+            consensus,
+        )
+
+        self.assertEqual(result["created_discussions"], 0)
+        self.assertEqual(client.updated_notes[0]["discussion_id"], "existing-discussion")
+        state_after = decode_state_note_body(client.updated_mr_notes[-1]["body"])
+        self.assertNotIn(_FAKE_TOKEN, canonical_json_text(state_after))
+        records = {record["issue_id"]: record for record in state_after["records"]}
+        self.assertEqual(set(records), {"c" * 64, gone})
+        self.assertEqual(records["c" * 64]["anchor"]["new_path"], path)
 
     def test_post_remapped_anchor_updates_existing_discussion_without_duplicate(self) -> None:
         consensus = self._consensus()

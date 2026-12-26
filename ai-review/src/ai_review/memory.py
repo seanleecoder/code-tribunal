@@ -10,6 +10,7 @@ from typing import Any, cast
 from .anchors import anchor_path_key
 from .canonical import canonical_json, canonical_json_text, sha256_hex
 from .notes import LEDGER_CONTAINER_RE, STATE_MARKER_RE, SUMMARY_MARKER_RE, note_author_id
+from .redact import redact_text
 from .schema import now_iso, validate_instance
 from .types import (
     FindingGroup,
@@ -37,6 +38,10 @@ MATCH_PRECEDENCE: tuple[MatchPrecedence, ...] = (
     "source_finding_id",
     "context_hash",
 )
+# Anyone who can read the change can decode the ledger, so a record's anchor
+# keeps only location data. The hunk header and symbol copy source text and
+# nothing reads them back. Paths stay exact because matching compares them.
+_STORED_ANCHOR_KEYS = ("old_path", "new_path", "side", "start", "end", "context_hash")
 STATE_NOTE_RE = re.compile(r"<!--\s*ai-review-state:v2\s+(?P<payload>[A-Za-z0-9_-]+)\s*-->")
 
 
@@ -106,7 +111,8 @@ def normalize_state_record(
     return {
         "issue_id": str(record["issue_id"]),
         "category": str(record.get("category") or "other"),
-        "title": str(record.get("title") or ""),
+        # Redacted as in the visible comment; see ``render.sanitize_model_text``.
+        "title": redact_text(str(record.get("title") or ""), preserve_pem_header_prose=True),
         "aliases": normalized_aliases,
         "discussion_id": (
             str(record["discussion_id"]) if record.get("discussion_id") is not None else None
@@ -117,7 +123,7 @@ def normalize_state_record(
         "status": str(record.get("status") or "open"),
         "last_seen_sha": str(record.get("last_seen_sha") or head_sha),
         "first_seen_sha": str(record.get("first_seen_sha") or head_sha),
-        "anchor": anchor,
+        "anchor": {key: anchor[key] for key in _STORED_ANCHOR_KEYS if key in anchor},
         "last_posted_body_hash": str(record.get("last_posted_body_hash") or ("0" * 64)),
         "last_decision": str(record.get("last_decision") or "surface"),
         "last_final_severity": str(record.get("last_final_severity") or "major"),

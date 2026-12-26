@@ -14,6 +14,14 @@ versioning. Entries before 3.0.0 are in the
   runner now sets `DISABLE_TELEMETRY=1` for it, which also stops Claude Code from
   fetching feature flags.
 
+### Security
+
+- The review state hidden in the summary comment no longer repeats secrets that the
+  visible comment redacts. Finding titles are now redacted before they are stored, and
+  diff hunk headers and symbols are no longer stored. The next successful review of a
+  change cleans its existing state. Earlier versions of the comment can remain in the
+  platform's edit history, so rotate any secret that a review quoted.
+
 ## [5.0.0] - 2026-12-24
 
 ### Removed

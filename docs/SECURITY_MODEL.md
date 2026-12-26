@@ -46,7 +46,8 @@ known formats:
   stored as CI artifacts.
 - Publication warnings in `out/post/post_result.json`, which can include raw
   platform error text.
-- The review state embedded in the summary comment.
+- File paths in the review state embedded in the summary comment. In 5.0.0 and earlier,
+  the state also contains unredacted finding titles, symbols and diff hunk headers.
 
 The prompt does not contain the change's title, description or discussion, or any
 platform token.
@@ -60,13 +61,13 @@ Your GitHub or GitLab instance also stores:
   The GitLab template sets consensus and post artifacts to expire after 30 days and
   prepare, review and critique artifacts after seven days. GitLab settings can keep
   them longer. See [retention](reference/artifacts-and-schemas.md) for both platforms.
-- **Posted comments:** findings and a summary with embedded review state. The state
-  stores finding titles and anchor metadata such as file paths, symbols and diff
-  hunk headers as base64url-encoded JSON.
+- **Posted comments:** findings and a summary with embedded review state. Anyone who can
+  read the change can decode the state. See
+  [what it stores](#state-authenticity-and-integrity).
 - **Job logs:** the logs of every job in the review.
 
 If a secret leaks, rotate it, then look for copies in the CI artifacts, the job logs
-and the posted comments, including the embedded review state.
+and the posted comments, including their edit history and the embedded review state.
 
 Code Tribunal does not control:
 
@@ -249,6 +250,13 @@ payload checksum inside the summary comment. Inaccessible, corrupt, duplicate,
 or unmigrated state stops prepare/post. No current release decodes v1 state;
 the offline converter ships only in `v3.1.1`, has no platform access, and is
 described in [convert a v1 ledger](operations.md#convert-a-v1-ledger).
+
+The state is encoded, not encrypted: anyone who can read the change can decode it.
+It stores finding titles, file paths, line numbers and hashes. It does not store hunk
+headers or symbols, which copy source text. Titles are redacted like the visible
+comment, which catches only known secret formats. File paths are stored exactly,
+because matching compares them.
+
 Post reads and updates only a summary comment the bot authored; another
 participant's note carrying the summary marker is ignored with a warning.
 Human commands require platform authorization. Cross-stage run/config bindings
