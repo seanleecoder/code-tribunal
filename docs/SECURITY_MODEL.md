@@ -35,12 +35,15 @@ leaves out:
 Changes to files that the snapshot leaves out can still appear in the diff.
 
 A secret committed to the repository can be read and sent. Code Tribunal
-applies secret redaction to its logs, diagnostics and the visible text of
-posted comments. These can contain unredacted text:
+applies secret redaction to review and critique adapter logs and diagnostics
+and to the visible text of posted comments. The following can contain
+unredacted text:
 
 - Model requests.
 - Review findings, critiques, pooled findings and consensus output, which are
   stored as CI artifacts.
+- Publication warnings in `out/post/post_result.json`, which can include raw
+  platform error text.
 - The review state embedded in the summary comment.
 
 The prompt does not contain the change's title, description or discussion, or any
@@ -48,13 +51,14 @@ platform token.
 
 Your GitHub or GitLab instance also stores:
 
-- **CI artifacts:** the diff, the snapshot, redacted diagnostics, review findings
-  (`out/findings/`), critiques (`out/critiques/`), a copy of the pooled findings for
-  each critic (`out/pooled_findings/`) and the consensus output
-  (`out/consensus/consensus.json`). If a secret leaks, rotate it, then look for copies
-  in all of these. The GitLab template sets consensus output to expire after 30 days
-  and the rest of this list after 7 days. GitLab settings can keep them longer. See
-  [retention](reference/artifacts-and-schemas.md) for both platforms.
+- **CI artifacts:** the diff, the snapshot, redacted adapter diagnostics (`out/status/`),
+  review findings (`out/findings/`), critiques (`out/critiques/`), a copy of the pooled
+  findings for each critic (`out/pooled_findings/`), the consensus output
+  (`out/consensus/consensus.json`), and the post result (`out/post/post_result.json`).
+  If a secret leaks, rotate it, then look for copies in all of these. The GitLab
+  template sets consensus and post artifacts to expire after 30 days and prepare,
+  review and critique artifacts after seven days. GitLab settings can keep them
+  longer. See [retention](reference/artifacts-and-schemas.md) for both platforms.
 - **Posted comments:** findings and a summary with embedded review state. The state
   stores finding titles and anchor metadata such as file paths, symbols and diff
   hunk headers as base64url-encoded JSON.

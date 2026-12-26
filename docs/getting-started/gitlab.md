@@ -158,7 +158,7 @@ In **Settings → CI/CD → Variables**, configure:
 | `OPENROUTER_API_KEY` | yes | yes | yes | Reviewer provider calls |
 | `GITLAB_TOKEN` | yes | yes | yes | Prepare, discussions, state, and commands |
 | `AI_REVIEW_REVIEWERS` | no | yes | optional | Leave unset. A panel needs all three seats, so the only accepted roster is `claude,codex,opencode`, which is the default |
-| `AI_REVIEW_MANUAL` | no | yes | optional | Exact `true` makes `prepare_ai_review` an optional manual job in merge-request pipelines, so the review waits until someone starts it. Supported `web` and `api` pipelines, which set `CI_MERGE_REQUEST_IID`, still start the review at once |
+| `AI_REVIEW_MANUAL` | no | yes | optional | Exact `true` makes `prepare_ai_review` an optional manual job in merge-request pipelines, so the review waits until someone starts it. Supported `web` and `api` pipelines start the review automatically when the caller supplies `CI_MERGE_REQUEST_IID` |
 
 For automatic MR reviews, enable **Allow merge request pipelines to access
 protected variables and runners** under **Settings → CI/CD → Variables**.
