@@ -9,9 +9,13 @@ it posted and how to answer.
   is worth checking, but it can be wrong.
 - **Nothing here blocks your merge.** Severity, including `BLOCKER`, describes impact
   only. Your repository may have its own rule that threads must be resolved.
-- **The summary comment** starts with the review health. If there are no threads,
-  check that it says `full` before you treat the change as clean. Less certain
-  findings are listed there as FYI.
+- **The summary comment** starts with the review health and lists findings that
+  were not posted as threads:
+  - **Findings not posted inline** have as much support as a thread. Check them too.
+  - **Advisory (FYI) findings** are less certain.
+
+  If there are no threads, treat the change as clean only if the health is `full`
+  and there are no "Findings not posted inline".
 
 ## Example
 

@@ -21,11 +21,13 @@ requests cannot change it.
 1. Create a project, for example `org/code-tribunal-ci`. Protect its default
    branch and let only trusted maintainers push or merge. Everyone who runs
    consumer pipelines needs read access.
-2. In your verified clone, copy the template to the same path in that project:
+2. In your verified clone, clone the new project next to it and copy the template
+   to the same path there. Replace the example URL with your project's:
 
    ```bash
+   git clone https://gitlab.example.com/org/code-tribunal-ci.git ../code-tribunal-ci
    mkdir -p ../code-tribunal-ci/ai-review/ci
-   git show "$TAG:ai-review/ci/review.gitlab-ci.yml" \
+   git show "${TAG:?set TAG to the release you verified}:ai-review/ci/review.gitlab-ci.yml" \
      > ../code-tribunal-ci/ai-review/ci/review.gitlab-ci.yml
    ```
 

@@ -15,17 +15,20 @@ Choose a release from the
 [release list](https://github.com/seanleecoder/code-tribunal/releases). Its notes
 end with a "Release identity" block that names the release commit and both images.
 
+Replace `v5.0.0` with the release you chose:
+
 ```bash
 git clone https://github.com/seanleecoder/code-tribunal.git
 cd code-tribunal
-TAG=v5.0.0   # the release you chose
-git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag "$TAG"
+TAG=v5.0.0
+git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag -v "$TAG"
 git rev-parse "$TAG^{commit}"
 ```
 
 Continue only if:
 
-1. The first check prints `Good "git" signature for` a named signer. "No principal
+1. The first check prints `Good "git" signature for` a named signer, and its `tag`
+   line names the release you chose, for example `tag v5.0.0`. "No principal
    matched" means that the key is not in the signer list.
 2. The commit equals the "Release commit" in the release notes.
 3. GitHub shows the tag as **Verified**.

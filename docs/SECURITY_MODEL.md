@@ -25,10 +25,12 @@ OpenRouter, which passes the request to the provider of the configured model.
 | Critique | The same context without the diff or the snapshot, plus the findings of all reviewers. Findings can quote code. |
 
 The snapshot leaves out `.git` and the
-[agent configuration files](#repository-snapshot-containment). Nothing else is
-filtered: a secret committed to the repository can be read and sent. Redaction
-covers logs, diagnostics and posted comments, not what reviewers send. The prompt
-does not contain the change's title, description or discussion, or any platform token.
+[agent configuration files](#repository-snapshot-containment). On GitHub, the
+artifact upload also drops hidden files and folders, whose names start with a dot;
+changes to them still appear in the diff. Nothing else is filtered: a secret
+committed to the repository can be read and sent. Redaction covers logs,
+diagnostics and posted comments, not what reviewers send. The prompt does not
+contain the change's title, description or discussion, or any platform token.
 
 Your GitHub or GitLab instance also stores:
 
