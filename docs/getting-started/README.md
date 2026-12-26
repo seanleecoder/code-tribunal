@@ -39,5 +39,12 @@ adds that GitHub knows the key as belonging to the tagger's account. Neither
 says that the code is free of defects. For later upgrades, keep your own copy of
 the signer list and compare it.
 
-To check how the images were built, run the `gh attestation verify` command from
-the release notes.
+To check how the images were built, run the `gh attestation verify` example from
+the release notes once for each image in the "Release identity" block:
+
+1. Run it as shown. It checks the reviewer image.
+2. Run it again with only the `oci://` argument changed: put the full "Base image"
+   reference, including its `@sha256:` digest, after `oci://`. Keep every other
+   option.
+
+Both runs must succeed. This check is separate from the tag check above.

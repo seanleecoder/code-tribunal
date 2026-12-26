@@ -24,23 +24,37 @@ OpenRouter, which passes the request to the provider of the configured model.
 | Review | Project path, branch names, commit SHAs, the complete diff, the shipped rules, and the title, category, status and path of earlier findings. Reviewers can also open any file in the repository snapshot, changed or not; what they read is sent too. |
 | Critique | The same context without the diff or the snapshot, plus the findings of all reviewers. Findings can quote code. |
 
-The snapshot leaves out `.git` and the
-[agent configuration files](#repository-snapshot-containment). On GitHub, the
-artifact upload also drops hidden files and folders, whose names start with a dot;
-changes to them still appear in the diff. Nothing else is filtered.
+The snapshot leaves out `.git`, `.ai-review-local` and the
+[agent configuration files](#repository-snapshot-containment). On GitHub it also
+leaves out:
+
+- A top-level `inputs/` folder, because prepare writes its output to that path.
+- Hidden files and folders, whose names start with a dot, because the artifact
+  upload drops them.
+
+Changes to files that the snapshot leaves out can still appear in the diff.
 
 A secret committed to the repository can be read and sent. Code Tribunal
 applies secret redaction to its logs, diagnostics and the visible text of
-posted comments. Model requests, finding and critique artifacts, and the
-review state embedded in the summary comment can contain unredacted text.
+posted comments. These can contain unredacted text:
+
+- Model requests.
+- Review findings, critiques, pooled findings and consensus output, which are
+  stored as CI artifacts.
+- The review state embedded in the summary comment.
 
 The prompt does not contain the change's title, description or discussion, or any
 platform token.
 
 Your GitHub or GitLab instance also stores:
 
-- **CI artifacts:** the diff, the snapshot, findings, critiques and redacted
-  diagnostics. See [retention](reference/artifacts-and-schemas.md).
+- **CI artifacts:** the diff, the snapshot, redacted diagnostics, review findings
+  (`out/findings/`), critiques (`out/critiques/`), a copy of the pooled findings for
+  each critic (`out/pooled_findings/`) and the consensus output
+  (`out/consensus/consensus.json`). If a secret leaks, rotate it, then look for copies
+  in all of these. The GitLab template sets consensus output to expire after 30 days
+  and the rest of this list after 7 days. GitLab settings can keep them longer. See
+  [retention](reference/artifacts-and-schemas.md) for both platforms.
 - **Posted comments:** findings and a summary with embedded review state. The state
   stores finding titles and anchor metadata such as file paths, symbols and diff
   hunk headers as base64url-encoded JSON.

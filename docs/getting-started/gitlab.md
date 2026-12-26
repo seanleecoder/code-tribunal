@@ -158,7 +158,7 @@ In **Settings → CI/CD → Variables**, configure:
 | `OPENROUTER_API_KEY` | yes | yes | yes | Reviewer provider calls |
 | `GITLAB_TOKEN` | yes | yes | yes | Prepare, discussions, state, and commands |
 | `AI_REVIEW_REVIEWERS` | no | yes | optional | Leave unset. A panel needs all three seats, so the only accepted roster is `claude,codex,opencode`, which is the default |
-| `AI_REVIEW_MANUAL` | no | yes | optional | Exact `true` makes the review a manual job |
+| `AI_REVIEW_MANUAL` | no | yes | optional | Exact `true` makes `prepare_ai_review` an optional manual job in merge-request pipelines, so the review waits until someone starts it. Supported `web` and `api` pipelines, which set `CI_MERGE_REQUEST_IID`, still start the review at once |
 
 For automatic MR reviews, enable **Allow merge request pipelines to access
 protected variables and runners** under **Settings → CI/CD → Variables**.
@@ -192,7 +192,8 @@ job green. If you would rather a publication failure not block, the consuming
 project can mark the job `allow_failure: true`.
 
 Setting `AI_REVIEW_MANUAL` to exact `true` makes the entry job non-blocking
-manual, so the review may not run at all on a given merge request.
+manual in merge-request pipelines, so the review may not run at all on a given
+merge request.
 
 Requiring unresolved threads to be resolved before merge is a supported project
 policy if you want posted threads acknowledged, but it is your policy — the

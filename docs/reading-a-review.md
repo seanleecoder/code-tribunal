@@ -6,16 +6,32 @@ it posted and how to answer.
 ## What it means
 
 - **A thread** is a concern that at least two AI reviewers support independently. It
-  is worth checking, but it can be wrong.
+  is worth checking, but it can be wrong. If most of the reviewers who did not report
+  a finding mark it as low value, it gets no thread.
 - **Nothing here blocks your merge.** Severity, including `BLOCKER`, describes impact
   only. Your repository may have its own rule that threads must be resolved.
 - **The summary comment** starts with the review health and lists findings that
   were not posted as threads:
   - **Findings not posted inline** have as much support as a thread. Check them too.
-  - **Advisory (FYI) findings** are less certain.
+  - **Advisory (FYI) findings** either have support from only one reviewer, or were
+    marked as low value in this way. The second kind says "marked noise".
 
-  If there are no threads, treat the change as clean only if the health is `full`
-  and there are no "Findings not posted inline".
+## Did the review find nothing?
+
+An older summary stays in place until the review of your latest commit is published.
+A green job is not enough: it also passes when a newer commit made its review out of
+date and it posted nothing. Check in this order:
+
+1. **The review is for your latest commit.** Open `post_result.json` from the newest
+   review run. On GitHub it is in the run's `ai-review-post` artifact; on GitLab it is
+   in the artifacts of the `post_ai_review` job. `status` must be `success`, and
+   `head_sha` must equal the latest commit of the pull request or merge request. If
+   you cannot open artifacts, ask a maintainer.
+2. **The review ran completely.** The health in the summary is `full`.
+3. **Nothing is waiting for you.** There are no open review threads and no "Findings
+   not posted inline".
+
+If any of these is not true, do not treat the change as clean.
 
 ## Example
 
