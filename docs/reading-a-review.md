@@ -38,6 +38,14 @@ skipped publication because a newer commit superseded it. Check in this order:
 2. **The review ran completely.** The health in the summary is `full`.
 3. **Nothing is waiting for you.** There are no open review threads and no "Findings
    not posted inline".
+4. **No resolved thread hides a finding.** If a finding returns after its thread was
+   resolved, the thread stays resolved and the summary does not list it. Open
+   `consensus.json` from the same run. On GitHub it is in the `ai-review-consensus`
+   artifact. On GitLab it is in the artifacts of the `consensus_ai_review` job. A
+   finding with `"decision": "surface"` still needs attention, unless someone with the
+   required access settled it with `/ai-review wontfix` or `/ai-review refuted`. Use
+   its title and file to find the thread. If you cannot open the artifact, ask a
+   maintainer.
 
 If any of these is not true, do not treat the change as clean.
 
@@ -77,8 +85,11 @@ The health line in its summary comment starts with:
 
 Put the command on its own line. It takes effect when the next review runs, not at
 once. You need write access on GitHub or the Developer role on GitLab; otherwise ask
-a maintainer. Resolving a thread only with the platform's button is not remembered,
-so the finding can come back.
+a maintainer.
+
+Resolving a thread only with the platform's button is not remembered. If the next
+review still finds the problem, the thread stays resolved. Reopen it with the
+platform's button; `/ai-review reopen` does not reopen a thread in this case.
 
 All commands and rules are in the
 [finding lifecycle](reference/revision-lifecycle.md#human-dispositions).

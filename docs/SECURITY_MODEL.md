@@ -34,10 +34,12 @@ leaves out:
 
 Changes to files that the snapshot leaves out can still appear in the diff.
 
-A secret committed to the repository can be read and sent. Code Tribunal
-applies secret redaction to review and critique adapter logs and diagnostics
-and to the visible text of posted comments. The following can contain
-unredacted text:
+A secret committed to the repository can be read and sent. Code Tribunal redacts
+secrets in review and critique adapter logs and diagnostics and in the visible text
+of posted comments. This is best effort: it matches a fixed list of known formats.
+Others stay readable, for example a GitHub fine-grained token (`github_pat_...`) or a
+password inside a database URL. The following can contain unredacted text even for
+known formats:
 
 - Model requests.
 - Review findings, critiques, pooled findings and consensus output, which are
@@ -51,17 +53,20 @@ platform token.
 
 Your GitHub or GitLab instance also stores:
 
-- **CI artifacts:** the diff, the snapshot, redacted adapter diagnostics (`out/status/`),
+- **CI artifacts:** the diff, the snapshot, adapter diagnostics (`out/status/`),
   review findings (`out/findings/`), critiques (`out/critiques/`), a copy of the pooled
   findings for each critic (`out/pooled_findings/`), the consensus output
   (`out/consensus/consensus.json`), and the post result (`out/post/post_result.json`).
-  If a secret leaks, rotate it, then look for copies in all of these. The GitLab
-  template sets consensus and post artifacts to expire after 30 days and prepare,
-  review and critique artifacts after seven days. GitLab settings can keep them
-  longer. See [retention](reference/artifacts-and-schemas.md) for both platforms.
+  The GitLab template sets consensus and post artifacts to expire after 30 days and
+  prepare, review and critique artifacts after seven days. GitLab settings can keep
+  them longer. See [retention](reference/artifacts-and-schemas.md) for both platforms.
 - **Posted comments:** findings and a summary with embedded review state. The state
   stores finding titles and anchor metadata such as file paths, symbols and diff
   hunk headers as base64url-encoded JSON.
+- **Job logs:** the logs of every job in the review.
+
+If a secret leaks, rotate it, then look for copies in the CI artifacts, the job logs
+and the posted comments, including the embedded review state.
 
 Code Tribunal does not control:
 
@@ -69,9 +74,10 @@ Code Tribunal does not control:
   [privacy policy](https://openrouter.ai/privacy) and its page on
   [provider logging](https://openrouter.ai/docs/guides/privacy/provider-logging),
   which also explains the account settings that restrict providers.
-- **What the reviewer CLIs report to their vendors.** Code Tribunal does not turn
-  this reporting off. For Claude Code, see
-  [data usage](https://code.claude.com/docs/en/data-usage).
+- **What the reviewer CLIs report to their vendors.** Releases after 5.0.0 turn
+  off Claude Code's [usage metrics](https://code.claude.com/docs/en/data-usage); 5.0.0
+  and earlier do not. Code Tribunal does not turn off other reporting by the reviewer
+  CLIs.
 - **Other network connections.** See [network egress](#network-egress--open-risk).
 
 ## Current mitigations and residual risks

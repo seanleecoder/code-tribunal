@@ -49,8 +49,11 @@ cannot be verified leaves the disposition unchanged. A failed platform resolutio
 preserves the previous disposition for retry.
 
 Resolving a thread only through the platform UI does not create the durable
-`wontfix` disposition. Deleting the root GitHub review comment also removes the
-identifier needed to resolve or reopen its thread through GraphQL.
+`wontfix` disposition. A finding that surfaces again reuses its thread. `post` does
+not reopen that thread, whether it was resolved automatically or through the platform
+UI. The `reopen` command reopens a thread only if the stored record is not already
+open. Deleting the root GitHub review comment also removes the identifier needed to
+resolve or reopen its thread through GraphQL.
 
 ## Retention and migrations
 
