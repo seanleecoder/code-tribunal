@@ -226,13 +226,16 @@ class SummaryRenderTests(PostCase):
         second["issue_id"] = "c" * 64
         second["body"] = "B" * 40_000
 
+        # The state carries a timestamp, so the renders must share one.
+        state = empty_state(project_id="1", merge_request_iid="2", head_sha="head")
+
         github_body, github_hash = summary_render_module.render_summary_body(
             "run",
             full_run_health(),
             [],
             [first, second],
             50,
-            state=empty_state(project_id="1", merge_request_iid="2", head_sha="head"),
+            state=state,
             posting_mode="github_reviews",
         )
         github_repeat, github_repeat_hash = summary_render_module.render_summary_body(
@@ -241,7 +244,7 @@ class SummaryRenderTests(PostCase):
             [],
             [first, second],
             50,
-            state=empty_state(project_id="1", merge_request_iid="2", head_sha="head"),
+            state=state,
             posting_mode="github_reviews",
         )
         gitlab_body, _gitlab_hash = summary_render_module.render_summary_body(
@@ -250,7 +253,7 @@ class SummaryRenderTests(PostCase):
             [],
             [first, second],
             50,
-            state=empty_state(project_id="1", merge_request_iid="2", head_sha="head"),
+            state=state,
             posting_mode="gitlab_discussions",
         )
 

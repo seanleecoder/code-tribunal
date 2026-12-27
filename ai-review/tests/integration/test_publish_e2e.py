@@ -9,6 +9,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import jsonschema
 from ai_review.anchors import context_hash_from_unified_diff
@@ -269,8 +270,11 @@ class PublishEndToEndTests(unittest.TestCase):
             client = FakeGitHubClient(head_sha=manifest["head_sha"], diff_text=diff_text)
             consensus = build_consensus(manifest, self._fyi_batches(), config)
 
-            first_post = post_consensus(client, config, manifest, consensus)
-            second_post = post_consensus(client, config, manifest, consensus)
+            # The ledger timestamp is part of the summary hash, so keep a clock tick
+            # between the two posts out of the comparison.
+            with patch("ai_review.posting.now_iso", return_value="2026-06-29T00:00:00Z"):
+                first_post = post_consensus(client, config, manifest, consensus)
+                second_post = post_consensus(client, config, manifest, consensus)
 
         validate_instance(first_post, "post_result.schema.json")
         validate_instance(second_post, "post_result.schema.json")
@@ -361,8 +365,11 @@ class PublishEndToEndTests(unittest.TestCase):
                 planted_id = client.add_foreign_note(planted)
                 consensus = build_consensus(manifest, self._fyi_batches(), config)
 
-                first = post_consensus(client, config, manifest, consensus)
-                second = post_consensus(client, config, manifest, consensus)
+                # The ledger timestamp is part of the summary hash, so keep a clock tick
+                # between the two posts out of the comparison.
+                with patch("ai_review.posting.now_iso", return_value="2026-06-29T00:00:00Z"):
+                    first = post_consensus(client, config, manifest, consensus)
+                    second = post_consensus(client, config, manifest, consensus)
 
                 # The fakes refuse to edit a note the bot did not author, so both
                 # runs succeeding also proves the planted note was left alone.
@@ -385,8 +392,11 @@ class PublishEndToEndTests(unittest.TestCase):
             consensus = build_consensus(manifest, self._blocking_batches(), config)
             validate_instance(consensus, "consensus.schema.json")
 
-            first_post = post_consensus(client, config, manifest, consensus)
-            second_post = post_consensus(client, config, manifest, consensus)
+            # The ledger timestamp is part of the summary hash, so keep a clock tick
+            # between the two posts out of the comparison.
+            with patch("ai_review.posting.now_iso", return_value="2026-06-29T00:00:00Z"):
+                first_post = post_consensus(client, config, manifest, consensus)
+                second_post = post_consensus(client, config, manifest, consensus)
 
         validate_instance(first_post, "post_result.schema.json")
         validate_instance(second_post, "post_result.schema.json")

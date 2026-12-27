@@ -236,6 +236,7 @@ class PrepareStateLoadTests(unittest.TestCase):
             merge_request_iid="2",
             head_sha="head",
             pipeline_id="pipe",
+            updated_at="2026-06-29T00:00:00Z",
         )
 
     class _Client:
