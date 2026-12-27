@@ -69,8 +69,8 @@ templates pin the released image digests".
 > `unchanged_rerun` (the rerun inside `wontfix` checks the same thing), `refuted`,
 > `reopen_after_refuted` and the GitHub-only `stale_head`. `hostile` drops
 > `auditor_rejects_hostile` and `image_substituted`, described below. Ordinary tests
-> cover the dropped behavior. The step list lives in
-> [CONTRIBUTING](../../CONTRIBUTING.md#candidate-canary).
+> cover the dropped behavior. The step list lives in the
+> [evidence runbook](../evidence/RUNBOOK.md#candidate-canary).
 
 Every release requires a green Candidate Canary run of `panel` and `lifecycle` on
 the exact pinned digests. `publish-release.yml` enforces this before publishing.

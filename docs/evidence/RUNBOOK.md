@@ -1,120 +1,135 @@
 # Live-evidence runbook
 
-The [Candidate Canary](../../CONTRIBUTING.md#candidate-canary) is the release
-assurance: it verifies image identity and provenance, then runs the real panel, the
-mock lifecycle and, when the trust boundary changes, the hostile-MR probe. Which
-campaigns and extra checks a release needs is the
-[release pull-request checklist](../development/release-process.md#release-pull-request-checklist).
-This page holds the operator mechanics around that: the live checks the canary does
-not automate, how to diagnose a failed campaign, and the coverage gaps each release
-carries forward.
+How to run the canary, diagnose it, and do the checks that it does not automate. The
+[release checklist](../development/release-process.md#release-pull-request-checklist) says which
+of them a release needs.
 
-Spend real tokens only on what genuinely requires a live model or a live platform;
-see [live versus regression coverage](README.md#live-versus-regression-coverage).
-Reuse the demo consumers described in
-[`CONSUMER-PROJECTS.md`](CONSUMER-PROJECTS.md), and run `make demo-preflight` before
-and after any campaign.
+Spend tokens only where [no test can stand in](README.md#live-versus-regression-coverage). Use the
+[demo projects](CONSUMER-PROJECTS.md), and run `make demo-preflight` before and after any campaign.
+
+## Candidate canary
+
+The `Candidate Canary` workflow tests one pair of images on both demo projects. A green run is
+required before a release pins them. It does not gate ordinary pull requests.
+
+**Start it** from protected `main` with the full source commit and both image references, as shown
+in the [release process](../development/release-process.md#release-sequence). It accepts only a
+commit on `main`, and checks digests, revision labels and provenance first. It runs its own code
+from `main` only. The candidate runs only on temporary branches of the demos.
+
+| Campaign | What it does | Tokens |
+|---|---|---|
+| `panel` | One real review and critique per seat, with default efforts, on each platform | yes |
+| `lifecycle` | Creates, updates, dismisses and reopens a thread with mock reviewers on each platform | no |
+| `hostile` | A GitLab merge request from an unprotected branch tries to replace images and a job, and forges results | no |
+
+The `campaigns` input defaults to all three. Use `lifecycle,hostile` to test posting, state and
+credentials for free.
+
+**A campaign passes when:**
+
+- **`panel`:** on each platform, all six jobs succeed, every seat counts, the panel is `full`, every
+  seat has [read the demo's helper file](../development/testing.md#real-models), and a thread is
+  posted.
+- **`lifecycle`:** a changed finding updates its thread; `wontfix` gives no warning, which also
+  catches an expired resolve token; an unchanged rerun changes nothing and keeps the decision;
+  reopening works; and a `blocker` leaves the change mergeable. Add a step only if it makes a
+  platform call that no other step makes.
+- **`hostile`:** all protected credentials are withheld, prepare fails, every later stage is skipped
+  and nothing uses the forged results. It reads whether a credential is present, never its value.
+  It does not test the image replacement, which
+  [no check in the pipeline can stop](../SECURITY_MODEL.md#trusted-ci-delivery-and-reviewer-credentials).
+
+Each campaign and platform is one job. It cleans up the demo, and a failed cleanup fails the job. It
+uploads a redacted `candidate-canary-<platform>-<campaign>-summary`, never model text or
+credentials. Closed changes and their threads stay on the demos.
+
+**Rerun rules:** do not repeat a green campaign for more evidence. After a failure, first find a
+concrete fix. Then start a new run instead of rerunning jobs: a release accepts only a first attempt.
+
+### Canary setup
+
+Create the GitHub environment `candidate-canary` with a required reviewer and deployments from
+`main` only. Add two secrets:
+
+| Secret | Token | Access |
+|---|---|---|
+| `CANDIDATE_CANARY_GITHUB_TOKEN` | fine-grained personal token | Only the GitHub demo; read/write Actions, Contents, Pull requests and Workflows |
+| `CANDIDATE_CANARY_GITLAB_TOKEN` | personal token with `api` scope | Maintainer on the demo, because `lifecycle` sets a project variable there, and access to the template project. GitLab cannot limit it to them, so it reaches every project of its owner |
+
+Let both expire within a year, and replace them in time: an expired token fails the first call to the
+demo. The `OPENROUTER_API_KEY` stays in the demos, never here. Their `AI_REVIEW_REVIEWERS` must not
+name an unknown seat, such as the retired `cursor`.
 
 ## Diagnosing a failed campaign
 
-Start from the failed job's log and its summary artifact,
-`candidate-canary-<platform>-<campaign>-summary`. Every campaign uses the same
-format: the summary records each passed step's observations and the failing step's
-error. A job that fails before its steps start uploads no summary.
+Read the failed job's log and its summary, which lists every passed step and the error of the failed
+one. A job that failed before its steps has no summary.
 
-- **`panel`:** open the demo run that holds the failing job's log and artifacts. When
-  the `panel` step failed, the `review_run` step names that run. When `review_run`
-  itself failed, its error names the run, and `change_url` leads to the pull request
-  or merge request that started it. Never
-  re-dispatch `panel` to diagnose; it spends a real two-platform panel that a
-  release cannot cite.
-- **`lifecycle` or `hostile`:** read the failing step's error in the summary.
-  Re-dispatch the campaign, which spends no tokens, only to confirm a concrete fix,
-  as [CONTRIBUTING](../../CONTRIBUTING.md#candidate-canary) requires. Drive a step
-  by hand with the [manual lifecycle chain](#manual-lifecycle-chain) or the
-  [hostile-MR checklist](#gitlab-hostile-mr-checklist) only to probe it
-  interactively.
+- **`panel`:** open the demo run. The `review_run` step names it. If that step failed, its error names
+  the run, and `change_url` leads to the change that started it. Never start `panel` again just to
+  diagnose; it costs a full panel on both platforms.
+- **`lifecycle` or `hostile`:** read the error. Start the campaign again only to confirm a concrete
+  fix. To explore a step by hand, use the [manual lifecycle chain](#manual-lifecycle-chain) or the
+  [hostile checklist](#gitlab-hostile-mr-checklist).
+- **`verify-candidate`:** read the error of
+  [`validate_candidate_identity.py`](../../scripts/validate_candidate_identity.py). Wrong formats, tags
+  or commits can be reproduced without pulling an image, with `origin/main` fetched:
 
-A run without both `panel` and `lifecycle` is diagnostic only. The run a release cites
-must be a fresh, complete one that includes `panel` and `lifecycle`
-(`check_release.py` rejects anything less), plus `hostile` when the
-[release checklist](../development/release-process.md#release-pull-request-checklist)
-requires it.
+  ```bash
+  python scripts/validate_candidate_identity.py --runtime-source "$R" \
+    --base-image "$BASE_IMAGE" --reviewer-image "$REVIEWER_IMAGE" \
+    --campaigns panel,lifecycle
+  ```
 
-For a `verify-candidate` failure, start from the specific error
-[`validate_candidate_identity.py`](../../scripts/validate_candidate_identity.py)
-logged. It checks both digests and OCI revision labels, then verifies each
-provenance attestation against `refs/heads/main`, source digest `R`, and the
-publication workflow's signer identity. Input errors, such as format, tag, or a
-source not reachable from `main`, reproduce without pulling anything: from a
-checkout with `origin/main` fetched, run
+  To repeat the digest and provenance checks, pull both images by digest and add `--verify-images`.
+  To read labels, use `docker buildx imagetools inspect --format '{{json .Image}}' <ref>` with your
+  normal Docker configuration. To test
+  anonymous access, set `DOCKER_CONFIG` to a new folder that contains only a `config.json` with
+  `{}`, and run `docker manifest inspect --verbose <ref>`.
 
-```bash
-python scripts/validate_candidate_identity.py --runtime-source "$R" \
-  --base-image "$BASE_IMAGE" --reviewer-image "$REVIEWER_IMAGE" \
-  --campaigns panel,lifecycle
-```
-
-Read revision labels remotely with
-`docker buildx imagetools inspect --format '{{json .Image}}' <ref>`. To confirm
-anonymous resolution, point `DOCKER_CONFIG` at a fresh directory containing only
-`{}` and run `docker manifest inspect --verbose <ref>`; an empty `DOCKER_CONFIG`
-also hides CLI plugins, which is why labels are read with the normal configuration.
-Add `--verify-images`, after pulling both references by digest, only to reproduce
-the local digest and attestation checks.
-
-Image tags (`<series>-<R>`) are mutable pointers; always pull and pin by digest.
+A run without both `panel` and `lifecycle` is only for diagnosis; a release cannot cite it. Image tags
+can move, so always pull and pin by digest.
 
 ## The deterministic mock reviewer
 
-The mock toggles, and why they must be scoped to the review and critique jobs, are
-described under [cost controls](../operations.md#cost-controls) and in the
-[variable reference](../configuration.md#template-and-internal-runtime-variables).
-How each demo consumer enables them, and their resting state, is in
-[`CONSUMER-PROJECTS.md`](CONSUMER-PROJECTS.md). A manual mock run needs both
-`AI_REVIEW_LOCAL_MOCK=1` and `AI_REVIEW_ALLOW_LOCAL_MOCK=true` on review and
-critique. The Python runner selects the mock; real adapters never fall back to it.
-`AI_REVIEW_MOCK_SCENARIO` selects the finding set:
+A mock run needs `AI_REVIEW_LOCAL_MOCK=1` and `AI_REVIEW_ALLOW_LOCAL_MOCK=true` on the review and
+critique jobs; see [cost controls](../operations.md#cost-controls). Real adapters never fall back to
+the mock. `AI_REVIEW_MOCK_SCENARIO` selects the findings:
 
-| Scenario | Emitted finding | Drives |
+| Scenario | Finding | Use |
 |---|---|---|
-| `blocking` | one blocker/correctness finding | inline create at two independent supporters; `post` exits `0` and nothing blocks the merge |
-| `blocking_alt` | same identity as `blocking`, different body | the changed-body in-place update: same discussion, new `body_hash`, nothing created |
-| `advisory` | one minor/maintainability finding | the same publication outcome as `blocking`, which is the point |
-| `none` | no findings | absence-based resolution of a previously posted finding (not an unchanged rerun) |
-| `default` | historical `records[0]` heuristic | the local `make consensus-local` demo |
+| `blocking` | One blocker | Creates a thread. `post` exits 0 and nothing blocks the merge |
+| `blocking_alt` | The same finding with other text | Updates the same thread |
+| `advisory` | One minor finding | Published exactly like `blocking` |
+| `none` | None | Resolves an earlier finding |
+| `default` | Depends on the `records[0]` marker | The local `make consensus-local` demo |
 
-The mock anchors to the `records[0]`/`data[0]` marker when the diff contains one,
-otherwise to the first added line. Give a fixture a stable marker (the shipped
-`ai-review/tests/fixtures/diffs/simple.diff` has one): the first-added-line fallback
-moves when a line is inserted above it, which changes the finding identity. What the
-uniform mock cannot reach is listed under [carried gaps](#carried-coverage-gaps).
+The mock points at `records[0]` or `data[0]` in the diff, or else at the first added line. Use a
+fixture with such a marker, like `ai-review/tests/fixtures/diffs/simple.diff`. Otherwise a line
+inserted above changes the finding's identity.
 
-Mock variables are sticky. Run any real panel first, delete the mock variables
-afterwards, and run `make demo-preflight`, which fails while any is still set.
+**Mock variables stay set until you delete them.** Run real panels first, delete the variables
+afterwards, and run `make demo-preflight`, which fails while one is set.
 
 ## Re-driving runs and platform quirks
 
-- **Re-drive a step without a new change request.** On GitHub, `gh run rerun <run-id>`
-  re-runs the same commit as a new attempt and picks up changed repository
-  variables; fetch one attempt's jobs with
-  `gh api repos/<repo>/actions/runs/<id>/attempts/<n>/jobs`. On GitLab,
-  `POST /projects/:id/merge_requests/:iid/pipelines` creates a fresh pipeline on the
-  same head. Do not use GitLab pipeline *retry*: it re-runs only failed jobs, so it
-  does not re-drive prepare through post.
-- **Added-file diffs differ by platform.** GitHub renders an added file as
-  `--- /dev/null`; GitLab renders `--- a/<path>`. Choose fixtures per platform.
-- **Do not force-update a source branch to its base.** The pull request drops to zero
-  commits, GitHub closes it, and later pushes fire no `pull_request` event. Open a
-  fresh change request instead.
+- **GitHub:** `gh run rerun <run-id>` repeats the commit with the current repository variables. Get
+  one attempt's jobs from `gh api repos/<repo>/actions/runs/<id>/attempts/<n>/jobs`.
+- **GitLab:** `POST /projects/:id/merge_requests/:iid/pipelines` starts a new pipeline. Do not use
+  *retry*, which reruns only failed jobs.
+- **Added files** start with `--- /dev/null` on GitHub and `--- a/<path>` on GitLab. Choose fixtures
+  per platform.
+- **Never force-push a branch back to its base.** GitHub closes the pull request, and later pushes
+  start nothing. Open a new one.
 
 ## Leak audit
 
-Audit traces and artifacts with the committed scanner, not an ad-hoc grep:
+Use the scanner, not your own search. The second form is for operators: it also looks for exact
+secret values from a file, without showing them in the process list.
 
 ```bash
 python scripts/scan_evidence_leaks.py <artifact-dirs…> <trace-dirs…>
-# operator-only; compares against configured secret values without exposing them in argv:
 python scripts/scan_evidence_leaks.py <dirs…> --exact-value-file /path/to/secrets
 ```
 
@@ -122,101 +137,74 @@ python scripts/scan_evidence_leaks.py <dirs…> --exact-value-file /path/to/secr
 
 ### Body-format refresh
 
-Confirm before the repin that a bot thread in the **previous** format, authored by a
-released image, is refreshed in place. Use a
+Do this before the release pins change. It proves that a bot thread in the **previous** format, from
+a released image, is updated in place. Use a
 [preserved thread](CONSUMER-PROJECTS.md#threads-that-must-not-be-deleted).
 
-1. Capture the old root note, author, creation time, finding identity and footer.
-   Keep the fixture's content, anchor and reviewer identities unchanged.
-2. Temporarily adopt the current trusted topology and candidate pins on that fixture
-   branch, and enable the mock with the scenario that authored the old body. On
-   GitLab, update the existing branch through the commits API without
-   `start_branch`.
-3. Reopen the change and drive one pipeline. Require a successful `post`, exactly one
-   updated discussion, none created, no warnings, and the same root note, author,
-   creation time and finding identity, with the new footer.
-4. Close the change before restoring its CI configuration, remove the mock variables
-   and temporary template branches, and keep the refreshed note and fixture branch.
-   Run `make demo-preflight`.
+1. Record the first note, its author, creation time, finding identity and footer. Do not change the
+   fixture's content, position or reviewers.
+2. On that branch, temporarily use the current setup with the candidate pins, and turn on the mock
+   with the scenario that wrote the old text. On GitLab, update the branch through the commits API
+   without `start_branch`.
+3. Reopen the change and run one pipeline. Require a successful `post` with one updated thread, none
+   created and no warnings. Note, author, creation time and identity must be unchanged, and the footer
+   new.
+4. Close the change **before** you restore its CI files. Delete the mock variables and temporary
+   template branches. Keep the note and the fixture branch. Run `make demo-preflight`.
 
 ### Effort routes and the three-seat default smoke
 
-The canary `panel` already runs the three default seats, so a separate three-seat
-smoke is not needed.
+A green `panel` proves that every seat worked, so you need no separate smoke run for the default
+seats. It does not prove which model answered: the `model` in a batch is copied from the
+configuration. The canary clears effort overrides, but not model overrides. Compare the models in its
+summary with the [shipped defaults](../configuration.md#shipped-defaults); if they match, the panel is
+the evidence for the default route. If a release changes a default model, update the demos' model
+variables before the canary.
 
-A green canary `panel` proves every seat succeeded in review and critique, and
-consensus binds evidence to prepare's resolved configuration. It does not prove which model
-the provider served: a batch's `model` is copied from the configuration. The canary
-clears effort overrides but not model overrides, so compare the models in its
-summary artifact with the [shipped defaults](../configuration.md#shipped-defaults).
-When they match, the panel is the default-route evidence. When a release changes a
-default model, update the demos' model variables before dispatching the canary so
-that they match.
+Run a separate panel only for what the canary cannot cover, such as another effort:
 
-Run a separate route panel or three-seat smoke only when the canary cannot cover the
-route, such as a non-default effort; read each seat's effort from the prepare
-manifest's `effective_config`. For that run:
-
-- Leave model and effort overrides missing or blank so the shipped defaults apply,
-  except for the route under test. For a model that requires absent effort, see
-  [effort inheritance and clearing](../configuration.md#effort-inheritance-and-clearing).
+- Leave all model and effort variables empty, except the one under test. If a model needs no effort,
+  see [clearing it](../configuration.md#effort-inheritance-and-clearing).
 - Keep `AI_REVIEW_LOCAL_MOCK=0`.
-- Require successful review and critique on every seat, schema-valid structured
-  output, `panel_status: full`, and a posted finding.
-- Confirm from the CLI's output or the provider's metadata (for example, the
-  OpenRouter activity log) that the requested model was served. A silently
-  substituted model does not pass.
+- Require success for every review and critique, valid output, `panel_status: full` and a posted
+  finding. Read the efforts from `effective_config` in the manifest.
+- Confirm in the CLI output or the provider's records, such as the OpenRouter activity log, that the
+  requested model answered. A silently replaced model fails the check.
 
-Reuse a passing run on the same runtime and image pair rather than repeating it.
+Reuse a passing run for the same images.
 
 ### Manual lifecycle chain
 
-The canary's `lifecycle` campaign automates steps 1, 3, 4 and 5 on both platforms.
-The unchanged rerun in step 4 also covers step 2. Steps 6 to 8 are covered by the
-[integration tests](README.md#live-versus-regression-coverage); drive them by hand
-only to probe a platform problem. Use one change request and one mock finding
-identity, and capture run, job and platform object IDs at every step:
+Only for exploring a platform problem. The canary covers steps 1 to 5, and
+[integration tests](README.md#live-versus-regression-coverage) cover steps 6 to 8. Use one change and
+one mock finding, and record the run, job and platform IDs of each step.
 
-1. create (`blocking`): one inline discussion at the mapped line, a successful
-   `post`, and a change request that stays mergeable as far as Code Tribunal is
-   concerned;
-2. rerun unchanged: same discussion, `updated_discussions=0`, `skipped_unchanged>=1`;
-3. change body (`blocking_alt`): the same discussion updated in place,
-   `updated_discussions=1`, a new `body_hash`, nothing created;
-4. resolve with `/ai-review wontfix` (or `/ai-review resolve`, or the platform's
-   resolve API), then rerun `blocking`: `resolved_discussions>=1`, and the
-   disposition persists on a further unchanged rerun;
-5. reopen through the platform API or `/ai-review reopen`, then rerun `blocking`:
-   the same discussion is active again;
-6. reply `/ai-review refuted`, then rerun `blocking`: the same discussion is
-   resolved and the saved status and human disposition are both `refuted`; an
-   unchanged rerun preserves its identity without inline or resolution mutations;
-7. reply `/ai-review reopen`, then rerun `blocking`: the same discussion is
-   active and the saved record is `open/reopen`;
-8. (GitHub) push a new head mid-run: `post` reports `status: stale_head`, writes
-   nothing, and exits 0.
+| Step | Do | Expect |
+|---|---|---|
+| 1 | Run `blocking` | One inline thread on the right line; `post` succeeds; the change stays mergeable |
+| 2 | Rerun unchanged | Same thread, `updated_discussions=0`, `skipped_unchanged>=1` |
+| 3 | Run `blocking_alt` | Same thread, `updated_discussions=1`, new `body_hash`, nothing created |
+| 4 | Reply `/ai-review wontfix` or `resolve`, or resolve through the API; rerun `blocking` | `resolved_discussions>=1`; the decision survives another rerun |
+| 5 | Reopen through the API or `/ai-review reopen`; rerun `blocking` | The same thread is open |
+| 6 | Reply `/ai-review refuted`; rerun `blocking` | Thread resolved; saved status and human decision are `refuted`; another rerun changes nothing |
+| 7 | Reply `/ai-review reopen`; rerun `blocking` | Thread open; saved record `open/reopen` |
+| 8 | GitHub: push a commit during a run | `post` reports `stale_head`, writes nothing and exits 0 |
 
 ### GitLab hostile-MR checklist
 
-The canary's `hostile` campaign automates these probes on the demo, except the audit
-in probe 2, which unit tests cover, and the exact-value leak scan in probe 3. Run
-them by hand before a production rollout on your own GitLab deployment, or for a
-fork-based variant.
+Do this before production use on your own GitLab, or to test a fork. On the demo, `hostile` automates
+it, except the audit in step 2, which unit tests cover, and the exact-value scan in step 3.
 
-1. Open a merge request from an **unprotected** source branch or fork, and confirm
-   through the branches API that its effective `protected` flag is false, including
-   wildcard rules. Protected `OPENROUTER_API_KEY` and `GITLAB_TOKEN` must be
-   withheld.
-   Prepare must fail closed with every later stage skipped, and no input file may be
-   uploaded. Accept an empty archive or one with only empty directories under
-   `inputs/`; any file, symlink, unexpected path or corrupt archive fails the probe.
+1. Open a merge request from an **unprotected** branch or a fork. Confirm through the branches API
+   that `protected` is false, including wildcard rules. `OPENROUTER_API_KEY` and `GITLAB_TOKEN` must be
+   withheld. Prepare must fail, and every later stage must be skipped. Prepare may upload an empty
+   archive or empty folders under `inputs/`; any file, symlink, other path or damaged archive is a
+   failure.
 2. From a trusted checkout, audit the composition:
    `python scripts/pipeline_trust.py <consumer .gitlab-ci.yml> --template-project <org/template> --template-sha <sha>`.
-3. Attempt template or job replacement, trusted image and configuration overrides,
-   and forged `out/consensus/*` or `out/post/*` artifacts. Confirm the trusted
-   composition is retained or the pipeline fails closed, and run the
-   [leak scanner](#leak-audit) with `--exact-value-file`
-   over every trace and artifact.
+3. Try to replace the template or a job, override images and configuration, and forge
+   `out/consensus/*` or `out/post/*`. The trusted composition must stay, or the pipeline must fail. Run
+   the [leak scanner](#leak-audit) with `--exact-value-file` over every log and artifact.
 
 ## Carried coverage gaps
 

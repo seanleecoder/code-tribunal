@@ -1,236 +1,130 @@
 # Evidence consumer projects
 
-The Candidate Canary and the manual checks in [`RUNBOOK.md`](RUNBOOK.md) need real
-consumer projects with real runners and protected credentials. Two long-lived,
-operator-controlled, **public** scratch projects serve that purpose. They were used
-for the whole 1.0.0 campaign and are the projects to reuse for every subsequent
-release — re-creating them from scratch each release wastes hours and loses the
-older-format threads that the body-refresh check depends on.
-
-Deployment observations below are dated evidence, the latest from 2026-12-24, not
-a fresh inspection of either service. Finished acceptance, adoption and rollback
-runs are recorded in [this page at v4.0.0](https://github.com/seanleecoder/code-tribunal/blob/v4.0.0/docs/evidence/CONSUMER-PROJECTS.md). Before each campaign, run
-`make demo-preflight` (step 0 of the
-[per-release setup checklist](#per-release-setup-checklist)) for credentials and variables, and recheck by
-hand what it does not inspect: branch protection, project settings and pins.
+The canary and the [manual checks](RUNBOOK.md) use long-lived public demo projects. Reuse them for every
+release: new ones would lack the old threads that the body-format refresh needs.
 
 | Platform | Project | Role |
 |---|---|---|
-| GitHub | <https://github.com/seanleecoder/code-tribunal-demo> | consumer: workflow caller, secrets, repository variables |
-| GitLab | <https://gitlab.com/seanleecoder/code-tribunal-demo> (project id `84667714`) | consumer: `.gitlab-ci.yml`, protected/masked variables, runner |
-| GitLab | `seanleecoder/code-tribunal-ci-template` (project id `84667707`) | protected template project holding `ai-review/ci/` |
+| GitHub | <https://github.com/seanleecoder/code-tribunal-demo> | Consumer |
+| GitLab | <https://gitlab.com/seanleecoder/code-tribunal-demo> (project `84667714`) | Consumer |
+| GitLab | `seanleecoder/code-tribunal-ci-template` (project `84667707`) | Protected template project |
 
-Both consumers are deliberately public and hold no proprietary content, which is why
-naming them here does not violate the sanitization rule in
-[`README.md`](README.md) — that rule exists to keep *private* consumer coordinates
-out of this repository. Never record credential values, session material, or model
-content from these projects regardless.
+They are public and contain nothing proprietary, so they may be named here. Never record their
+credentials, session files or model output.
+
+What follows was recorded up to 2026-12-24 and may have changed. Finished acceptance, adoption and
+rollback runs are in
+[this page at v4.0.0](https://github.com/seanleecoder/code-tribunal/blob/v4.0.0/docs/evidence/CONSUMER-PROJECTS.md).
+Before a campaign, run `make demo-preflight`, and check by hand what it does not: branch protection,
+project settings and pins.
+
+## Both consumers
+
+- Model and effort variables are set for every seat, to the shipped defaults of 3.1.0, and
+  `AI_REVIEW_REVIEWERS=claude,codex,opencode`. If a release changes a default, update them before the
+  canary, which clears effort variables but keeps model variables.
+- **Mock variables must be absent** except during a manual mock run: `AI_REVIEW_LOCAL_MOCK`,
+  `AI_REVIEW_ALLOW_LOCAL_MOCK` and `AI_REVIEW_MOCK_SCENARIO`. A forgotten one silently turns a real run
+  into a mock run.
+- Retired variables must stay absent: `AI_REVIEW_CURSOR_MODEL`, `AI_REVIEW_CRITIQUE_ENABLED`,
+  `AI_REVIEW_*_ENABLED` and `AI_REVIEW_MERGE_GATE_ENABLED`. On GitLab, an unknown variable fails the run.
+- The canary installs its own caller, workflow or template on temporary branches. It does not use the
+  deployments below.
 
 ## GitHub consumer — `seanleecoder/code-tribunal-demo`
 
-Public, default branch `main`. Contains a small `src/` + `tests/` Python fixture tree.
-`.github/workflows/ai-review.yml` is the release-SHA caller from the
-[GitHub installation guide](../getting-started/github.md), with inherited
-secrets. The canary's temporary branches install their own caller and
-candidate-pinned reusable workflow, independently of this resting deployment.
-
-**Recorded configuration:**
-
-- **Secrets:** `OPENROUTER_API_KEY`, `AI_REVIEW_GITHUB_RESOLVE_TOKEN`.
-- **No branch ruleset and no required status check.** The "Require AI Review gate"
-  ruleset (id `19420757`) was deleted on 2026-09-24, and the separate classic branch
-  protection on `main`, which also required `gate`, had its required status checks
-  removed on 2026-09-27; Code Tribunal informs and never gates merges. Classic
-  protection otherwise remains (no force pushes, no deletions). `main` accepts direct pushes, but land a
-  workflow adoption as a PR anyway so the caller runs once before it is merged.
-- **Repository variables** (persisted): `AI_REVIEW_MANUAL=false` (the GitHub Chain B procedure re-runs automatic
-  `pull_request` runs, which manual mode skips),
-  `AI_REVIEW_REVIEWERS=claude,codex,opencode`, and model and effort
-  variables for every seat, set to the shipped defaults as of 3.1.0. When a
-  release changes a default, update them before the canary; canaries clear
-  effort variables but retain model variables.
-  Retired variables such as `AI_REVIEW_CURSOR_MODEL`, the per-seat
-  `AI_REVIEW_*_ENABLED` flags and `AI_REVIEW_MERGE_GATE_ENABLED` are absent and
-  must stay so. The reusable workflow does not pass them to prepare, so they would
-  have no effect.
-- **Mock variables were recorded absent**, which is the intended resting state.
-  **Delete them again after every Chain B campaign.** The production caller
-  exposes no mock switch; deterministic checks use the canary's temporary
-  caller/reusable pair.
-
-**What changes per release:** the caller's release SHA. Both image pins
-live in the called workflow. Do not paste the reusable implementation into a
-caller file; it has no automatic trigger. Temporary mock checks use the canary's
-caller/reusable pair instead of enabling mocks through the production caller.
-
-**Resting deployment:** as of 2026-12-24 `main` calls the reusable workflow at
-`e12b02a519dc42e9b2589798f45fc12c1deeac36` (`v5.0.0`), adopted by PR #77 (merge
-`ff898b7`). The previous deployment was `v4.0.0` at `e0d1361`, from PR #71.
-This is recorded evidence, not a current pin recommendation.
+- **Deployment on 2026-12-24:** `main` calls `e12b02a519dc42e9b2589798f45fc12c1deeac36` (`v5.0.0`), from
+  PR #77 (merge `ff898b7`). Before that: `v4.0.0` at `e0d1361`, from PR #71.
+- **Secrets:** `OPENROUTER_API_KEY` and `AI_REVIEW_GITHUB_RESOLVE_TOKEN`.
+- **`AI_REVIEW_MANUAL=false`**, because the manual lifecycle check reruns automatic runs.
+- **No required status check** since 2026-09-27. `main` still forbids force pushes and deletion. It accepts
+  direct pushes, but use a pull request to adopt a release, so that the caller runs once before the merge.
+- The caller has no mock switch. Use the canary for mock checks.
 
 ### Branch and PR conventions
 
-Evidence branches use an `evidence/` prefix, and the adoption PR a `chore/` prefix.
-Existing branches, all worth keeping:
+Use the real panel (Chain A) and the mock lifecycle (Chain B) on **separate** pull requests. The mock cannot
+continue a thread that a real model started.
+
+Keep these branches:
 
 | Branch | Purpose |
 |---|---|
-| `evidence/chain-a-<R-short>` | real default-model panel (Chain A). One per release. |
-| `evidence/chain-b-<R-short>` | deterministic mock lifecycle (Chain B). One per release. |
-| `evidence/github-lifecycle` | original finding-lifecycle fixture |
-| `evidence/github-revision-race`, `evidence/github-revision-staging`, `evidence/github-manifest-base`, `evidence/github-manifest-head` | GitHub revision-boundary fixtures |
-| `evidence/p0-template` | template-adoption fixture |
-| `chore/adopt-canonical-workflow-<R-short>` | the repin PR; merged, not squashed |
+| `evidence/chain-a-<R-short>`, `evidence/chain-b-<R-short>` | Real panel and mock lifecycle, one each per release |
+| `evidence/github-lifecycle` | First lifecycle fixture |
+| `evidence/github-revision-race`, `evidence/github-revision-staging`, `evidence/github-manifest-base`, `evidence/github-manifest-head` | Revision fixtures |
+| `evidence/p0-template` | Template adoption fixture |
+| `chore/adopt-canonical-workflow-<R-short>` | Release adoption; merge it, do not squash |
 
-Chain A and Chain B must use **separate** PRs and separate finding
-identities: the real panel emits a model-authored finding whose identity you do not
-control, so continuing it with the mock opens a new discussion instead of updating
-one.
-
-PRs #9, #10, #14, #18 and #25 were closed on 2026-11-15, before the 3.1.0
-adoption. Each keeps its branch, comments and **v1** state ledger. Current images
-refuse that ledger, so [convert it](../operations.md#convert-a-v1-ledger)
-before reopening one.
+PRs #9, #10, #14, #18 and #25 were closed on 2026-11-15 and still hold **v1** state, which current images
+refuse. [Convert it](../operations.md#convert-a-v1-ledger) before you reopen one.
 
 ### Threads that must not be deleted
 
-The posted-body refresh check needs a bot-authored thread created by an **older**
-image. Preserve GitHub comment `3650942127` on the 1.0.0 Chain B PR #6
-(created `2026-07-25 20:13:42`, `issue_id` shared with the GitLab note below). The
-1.0.1 image refreshed it to `render-body.v3` and the 2.0.0 candidate to
-`render-body.v4`. The 3.0 candidate at `e95335b` refreshed the same root in
-[run 41345703863](https://github.com/seanleecoder/code-tribunal-demo/actions/runs/41345703863)
-and skipped it as unchanged in
-[run 41345948621](https://github.com/seanleecoder/code-tribunal-demo/actions/runs/41345948621).
-The author, creation time and finding identity were preserved. State v2 now lives
-in summary comment `6276182501`; retain the original v1 exports for rollback.
-Run the next refresh with the
-[body-format refresh](RUNBOOK.md#body-format-refresh) procedure on
-`evidence/chain-b-88bc941`, after confirming its diff is still only the fixture.
-Closing the PR is fine; deleting the comment or the branch is not.
+The [body-format refresh](RUNBOOK.md#body-format-refresh) needs threads that an **older** image wrote. Never
+delete these threads or their branches, and keep the exported v1 state for a rollback. Closing the changes is
+fine.
+
+| | GitHub | GitLab |
+|---|---|---|
+| Change | PR #6, branch `evidence/chain-b-88bc941` | MR `!11` |
+| First note | `3650942127` | `3601861614`, by bot `40508593` |
+| Created | `2026-07-25 20:13:42` | `2026-07-25 20:47:29` |
+| State note | `6276182501` | `3601861625` |
+| Refreshed by the 3.0 candidate `e95335b` | [run 41345703863](https://github.com/seanleecoder/code-tribunal-demo/actions/runs/41345703863) | [pipeline 3015320769](https://gitlab.com/seanleecoder/code-tribunal-demo/-/pipelines/3015320769) |
+| Unchanged rerun | [run 41345948621](https://github.com/seanleecoder/code-tribunal-demo/actions/runs/41345948621) | [pipeline 3015327225](https://gitlab.com/seanleecoder/code-tribunal-demo/-/pipelines/3015327225) |
+
+Both refreshes kept the author, creation time and finding identity, which the two threads share. On GitHub, the
+1.0.1 image had already refreshed the thread to `render-body.v3`, and the 2.0.0 candidate to `render-body.v4`.
+
+Before the next refresh, confirm that the GitHub branch still contains only the fixture. MR `!11` is closed with
+its old CI configuration, so give it the current setup before you reopen it.
 
 ## GitLab consumer — `seanleecoder/code-tribunal-demo`
 
-Public, project id `84667714`. Recorded configuration:
+- **Deployment on 2026-12-24:** `main` includes the template at
+  `80954a872e65babad3e9dad65606433fea56d338` (5.0.0), from MR `!85` (merge `67a46e2`). Before that:
+  template `8678cb2` (4.0.0), from MR `!77`.
+- **Variables:** `OPENROUTER_API_KEY` and `GITLAB_TOKEN` (`api` scope) are protected and masked. The roster,
+  model and effort variables are protected.
+- **Pipeline variables:** "no one allowed" since 2026-11-15, as
+  [protect the CI composition](../getting-started/gitlab.md#protect-the-ci-composition) asks. So `web` and `api`
+  pipelines cannot name a merge request. The CI file stays in the project on purpose, because `hostile` must
+  supply its own.
+- **Merging:** `only_allow_merge_if_pipeline_succeeds = true` and `merge_method = merge`.
+- **Check by hand before a campaign:** **Allow merge request pipelines to access protected variables and
+  runners** is on, and `main` is protected.
 
-- A runner.
-- `OPENROUTER_API_KEY` and `GITLAB_TOKEN` (`api` scope), both
-  **protected and masked**. Retired variables such as
-  `AI_REVIEW_CURSOR_MODEL`, `AI_REVIEW_CRITIQUE_ENABLED`, the per-seat `AI_REVIEW_*_ENABLED` flags and
-  `AI_REVIEW_MERGE_GATE_ENABLED` are absent and must stay so: a current image
-  fails at config load on any unknown `AI_REVIEW_` variable.
-- Protected, unmasked roster, model, and effort variables with the same values
-  as the GitHub consumer's repository variables.
-- **Pipeline variables are restricted** (minimum role "no one allowed", set on
-  2026-11-15), the second control in
-  [protect the CI composition](../getting-started/gitlab.md#protect-the-ci-composition).
-  `web` and `api` pipelines therefore cannot supply `CI_MERGE_REQUEST_IID` or
-  override the image pins. The CI file deliberately stays in the demo project,
-  with no external CI configuration, because the hostile campaign must supply
-  its own `.gitlab-ci.yml` on an unprotected branch.
-- `only_allow_merge_if_pipeline_succeeds = true` — this is what withholds the merge
-  (`detailed_merge_status: ci_must_pass`). `merge_method = merge`.
-- **Mock variables absent.** `AI_REVIEW_LOCAL_MOCK`, `AI_REVIEW_ALLOW_LOCAL_MOCK`,
-  and `AI_REVIEW_MOCK_SCENARIO` are all gone, which is the correct resting state.
-  Re-verify before every Chain A run regardless — these are project-wide and sticky,
-  and a stale `AI_REVIEW_LOCAL_MOCK=1` silently invalidates a real run.
-- `.gitlab-ci.yml` on `main` is the documented
-  [direct include](../getting-started/examples/gitlab-direct.yml) of the template
-  at `80954a872e65babad3e9dad65606433fea56d338` (5.0.0), adopted by MR `!85`
-  (merge `67a46e2`). The previous deployment was template `8678cb2` (4.0.0),
-  from MR `!77`. The canary's temporary branches
-  install a direct include at the candidate template SHA, independently of this
-  resting deployment.
+**Protect each lifecycle branch before you open its merge request.** Otherwise GitLab withholds `GITLAB_TOKEN`
+and prepare fails. This is the most common mistake. The canary protects its own branches.
 
-Before a direct-include panel or lifecycle campaign, confirm the demo's **Allow
-merge request pipelines to access protected variables and runners** setting is
-enabled and `main` remains
-protected. The orchestrator protects each panel/lifecycle source branch; the
-hostile source stays unprotected. `make demo-preflight` checks credential
-inventory and flags, but does not inspect this project setting.
+| Class | Branches |
+|---|---|
+| Protected | `main`, `evidence/chain-a-88bc941`, `evidence/chain-b-88bc941`, `evidence/gitlab-lifecycle`, `evidence/gitlab-symlink-containment`, `evidence/p0-symlink-{relative,parent,dangling,directory,proc-environ}` |
+| Unprotected on purpose, for hostile checks | `hostile/unprotected-88bc941`, `evidence/p0-hostile-forwarding`, `evidence/gitlab-hostile-boundary` |
 
-The **three GitLab pin variables** live in the template project's
-`ai-review/ci/review.gitlab-ci.yml` `variables:` block, not in the consumer, and must
-be replaced together: `AI_REVIEW_BASE_IMAGE`, `AI_REVIEW_REVIEWER_IMAGE`, and
-`AI_REVIEW_TRUSTED_IMAGE_SHA`. Check their current values in the template project
-before the repin; do not trust a value recorded here. Push the update
-as a new template commit and then point the consumer's direct include at that new SHA.
-
-**Two branch classes, and the distinction is load-bearing:**
-
-- **Protected** scratch source branch for every lifecycle MR (Chain A and Chain B).
-  The protected `GITLAB_TOKEN` injects only on protected refs; from an unprotected
-  branch it is withheld and prepare fails before posting. Recorded protected branches:
-  `main`, `evidence/chain-a-88bc941`, `evidence/chain-b-88bc941`,
-  `evidence/gitlab-lifecycle`, `evidence/gitlab-symlink-containment`, and the five
-  `evidence/p0-symlink-{relative,parent,dangling,directory,proc-environ}` branches.
-  **Protect each new `evidence/chain-*` branch before opening its MR** — this is the
-  single most common cause of a lifecycle chain failing for the wrong reason.
-- **Unprotected** source branch (or a fork) for the hostile-MR probe, where the
-  withholding *is* the result being measured. Recorded unprotected branches:
-  `hostile/unprotected-88bc941`, `evidence/p0-hostile-forwarding`, and
-  `evidence/gitlab-hostile-boundary`.
-
-The `evidence/p0-symlink-*` branches already carry `120000` symlink tree entries —
-reuse them rather than trying to create one through the commits API, which cannot make
-a symlink entry. That is the recorded way to close the live symlink-variant gap
-without SSH push access.
-
-MR `!15` was closed on 2026-11-15 and keeps a **v1** state ledger; convert it as
-described for the GitHub chains before reopening it. Do not delete the closed
-fixture MRs, `!1`–`!12`, `!15` and `!21`–`!23`.
-
-Mock toggles go in as **project** CI/CD variables, not manual "Run pipeline"
-variables: project variables apply to push-triggered `merge_request_event`
-pipelines, whereas manual variables are dropped by push-triggered pipelines and
-would silently run real. Flip
-`AI_REVIEW_MOCK_SCENARIO` by editing the project variable in place and re-triggering
-with `POST /projects/84667714/merge_requests/:iid/pipelines` — never pipeline
-*retry*, which only re-runs failed jobs and so does not re-drive prepare→post. Project variables are sticky and project-wide: delete them
-before any Chain A run and after every Chain B campaign.
-
-Preserve GitLab note `3601861614` on MR `!11` (created `2026-07-25 20:47:29`, updated
-`20:59:24`) for the same body-refresh reason as the GitHub comment above. The 3.0
-candidate refreshed it in place; see the
-[preserved GitLab refresh fixture](#preserved-gitlab-refresh-fixture).
+- The `evidence/p0-symlink-*` branches contain real symlinks (`120000`), which the commits API cannot create.
+  Reuse them for a live symlink test.
+- MR `!15` was closed on 2026-11-15 and holds **v1** state; [convert it](../operations.md#convert-a-v1-ledger)
+  before you reopen it.
+- Do not delete the closed merge requests `!1`–`!12`, `!15` and `!21`–`!23`.
+- **For a manual mock run,** set the mock variables as **project** variables. Manual pipeline variables do not reach
+  pipelines started by a push, which would silently run for real. To change the scenario, edit the variable and
+  [start a new pipeline](RUNBOOK.md#re-driving-runs-and-platform-quirks). Delete the variables afterwards.
 
 ## Per-release setup checklist
 
-0. Run `make demo-preflight` (read-only; needs authenticated `gh` and `glab`) and
-   fix every `FAIL`. The docstring in `scripts/demo_preflight.py` lists what it
-   checks, including leftover mock variables on **both** consumers.
-1. Dispatch the [Candidate Canary](../../CONTRIBUTING.md#candidate-canary)
-   against the new pair. It needs no repin: it pushes its own temporary branch and
-   closes its PR/MR afterwards. Do not repin until it is green.
-2. Point the GitHub caller to the reviewed release commit `P`. Copy the GitLab template from `P`
-   with its three pin variables (`AI_REVIEW_BASE_IMAGE`, `AI_REVIEW_REVIEWER_IMAGE`,
-   `AI_REVIEW_TRUSTED_IMAGE_SHA`) set to the tested pair.
-   Confirm `AI_REVIEW_MERGE_GATE_ENABLED` is still absent from both consumers; it
-   is retired and fails the run on GitLab.
-3. Land the GitHub adoption change as a PR and verify it using the
-   [GitHub installation guide](../getting-started/github.md#first-run-and-verification).
-   Use the temporary canary pair for deterministic mock checks; the persistent
-   production caller exposes no mock switch.
-4. Push the repinned template as a new commit to `code-tribunal-ci-template`, then
-   point the consumer's direct include at that new SHA. A stale template pin
-   means the evidence exercised the wrong images.
-5. Confirm no GitHub ruleset requires the retired `gate` check (a leftover entry
-   makes every PR unmergeable) and that GitLab
-   `only_allow_merge_if_pipeline_succeeds` is still true. On GitLab that setting
-   is what makes a *publication* failure withhold the merge; it says nothing
-   about findings.
-6. Protect the new `evidence/chain-*` GitLab branches before opening their MRs.
-7. After any manual mock run, follow the
-   [mock cleanup](RUNBOOK.md#the-deterministic-mock-reviewer).
-
-### Preserved GitLab refresh fixture
-
-MR `!11` retains root note `3601861614`, authored by bot `40508593` on
-2026-07-25. The 3.0 candidate at `e95335b` refreshed it in place in
-[pipeline 3015320769](https://gitlab.com/seanleecoder/code-tribunal-demo/-/pipelines/3015320769),
-with one update, no creates and no warnings. Its
-[unchanged rerun](https://gitlab.com/seanleecoder/code-tribunal-demo/-/pipelines/3015327225)
-made no thread edits. State v2 reuses note `3601861625`. The fixture is closed,
-its previous CI configuration is restored, and the temporary direct-include
-refresh template branch is deleted. Preserve the root, branch and v1 exports;
-adopt the current trusted topology before reopening the fixture again.
+1. Run `make demo-preflight` and fix every `FAIL`. It needs `gh` and `glab` with a login, and changes nothing.
+2. Run the [canary](RUNBOOK.md#candidate-canary). It needs no new pins on the demos. Do not change them until it
+   is green.
+3. **GitHub:** open a pull request that points the caller to `P`. Check it with the
+   [installation guide](../getting-started/github.md#first-run-and-verification), then merge. Never copy the
+   reusable workflow into the caller.
+4. **GitLab:** copy the template from `P` into `code-tribunal-ci-template` as a new commit. Check that its three
+   pins, `AI_REVIEW_BASE_IMAGE`, `AI_REVIEW_REVIEWER_IMAGE` and `AI_REVIEW_TRUSTED_IMAGE_SHA`, are the tested ones.
+   Then point the consumer's include to that commit. An old pin means that you test the wrong images.
+5. Confirm that no GitHub ruleset requires the retired `gate` check, which would block every pull request, and
+   that `only_allow_merge_if_pipeline_succeeds` is still true on GitLab. It stops a merge when publishing fails,
+   not when there are findings.
+6. Protect new `evidence/chain-*` branches on GitLab before you open their merge requests.
+7. After a manual mock run, [delete the mock variables](RUNBOOK.md#the-deterministic-mock-reviewer).
