@@ -51,8 +51,8 @@ candidate-pinned reusable workflow, independently of this resting deployment.
   effort variables but retain model variables.
   Retired variables such as `AI_REVIEW_CURSOR_MODEL`, the per-seat
   `AI_REVIEW_*_ENABLED` flags and `AI_REVIEW_MERGE_GATE_ENABLED` are absent and
-  must stay so: a current image fails at config load on any unknown `AI_REVIEW_`
-  variable.
+  must stay so. The reusable workflow does not pass them to prepare, so they would
+  have no effect.
 - **Mock variables were recorded absent**, which is the intended resting state.
   **Delete them again after every Chain B campaign.** The production caller
   exposes no mock switch; deterministic checks use the canary's temporary
@@ -206,7 +206,7 @@ candidate refreshed it in place; see the
    with its three pin variables (`AI_REVIEW_BASE_IMAGE`, `AI_REVIEW_REVIEWER_IMAGE`,
    `AI_REVIEW_TRUSTED_IMAGE_SHA`) set to the tested pair.
    Confirm `AI_REVIEW_MERGE_GATE_ENABLED` is still absent from both consumers; it
-   is retired and fails the run.
+   is retired and fails the run on GitLab.
 3. Land the GitHub adoption change as a PR and verify it using the
    [GitHub installation guide](../getting-started/github.md#first-run-and-verification).
    Use the temporary canary pair for deterministic mock checks; the persistent
