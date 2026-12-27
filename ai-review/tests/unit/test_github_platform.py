@@ -385,8 +385,8 @@ def test_list_threads_groups_replies() -> None:
                         },
                     ],
                 )
-            if url.endswith("/issues/7/comments"):
-                return Response(200, [])
+            # Issue comment IDs are a separate namespace from review comment IDs.
+            assert not url.endswith("/issues/7/comments"), "issue comments are not threads"
             return super().request(method, url, **kwargs)
 
     session = GroupingSession()
@@ -527,7 +527,7 @@ def test_list_threads_rejects_a_root_missing_from_graphql() -> None:
         "https://api.github.test", "token", session=GraphQLSession(thread_found=False)
     )
     with (
-        mock.patch.object(platform, "_get_all_pages", side_effect=[[{"id": 123}], []]),
+        mock.patch.object(platform, "_get_all_pages", side_effect=[[{"id": 123}]]),
         pytest.raises(GitHubReviewPlatformError, match="not found via GraphQL"),
     ):
         platform.list_threads("octo/repo", 7)
@@ -539,7 +539,7 @@ def test_large_comment_ids_can_be_listed_and_resolved(comment_id: int) -> None:
     session.thread_resolutions[comment_id] = True
     platform = GitHubReviewPlatform("https://api.github.test", "token", session=session)
     with mock.patch.object(
-        platform, "_get_all_pages", side_effect=[[{"id": comment_id, "body": "Human review"}], []]
+        platform, "_get_all_pages", side_effect=[[{"id": comment_id, "body": "Human review"}]]
     ):
         threads = platform.list_threads("octo/repo", 7)
     assert threads[0]["id"] == str(comment_id)

@@ -76,11 +76,7 @@ class FakeGitHubClient:
             replies.sort(key=lambda n: (str(n.get("created_at", "")), n.get("id", 0)))
             thread["notes"] = [root_note] + replies
 
-        return (
-            list(threads_by_id.values())
-            + orphans
-            + [self._issue_thread(comment) for comment in self._issue_comments]
-        )
+        return list(threads_by_id.values()) + orphans
 
     def add_reply(
         self, thread_id: int, body: str, author_id: int = 42, author_login: str = "bot"
@@ -260,8 +256,3 @@ class FakeGitHubClient:
         raw_user = comment.get("user")
         user = raw_user if isinstance(raw_user, dict) else {}
         return {**comment, "author": {"id": user.get("id"), "username": user.get("login")}}
-
-    def _issue_thread(self, comment: dict[str, Any]) -> dict[str, Any]:
-        note = self._normalize_issue_comment(comment)
-        note.setdefault("resolved", False)
-        return {"id": str(comment["id"]), "notes": [note], "resolved": False}
