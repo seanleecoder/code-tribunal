@@ -1,7 +1,7 @@
 # Architecture decision records (ADRs)
 
 This directory contains architectural and product-policy decision records for
-Code Tribunal.
+Code Tribunal. ADR-0002 and ADR-0004 were condensed on 2026-12-27 and link to their full text.
 
 Every record appears as a row below, linked by filename. A link in prose or a
 bullet list does not count as an index entry.

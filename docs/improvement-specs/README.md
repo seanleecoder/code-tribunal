@@ -121,7 +121,7 @@ pending state, request or schema change.
 | The image gates share plumbing but keep every case (2026-12-24) | The cases catch CLI updates that change tools or output. Test drivers must not ship |
 | Keep the Termux Ruff installer, `scan_evidence_leaks.py` and `post_result.schema.json` (2026-12-24) | Development happens on Termux, the [runbook](../evidence/RUNBOOK.md#leak-audit) uses the scanner, and the canary checks the schema |
 | Old release notes, plans and finished runs are deleted from `main` (2026-12) | Git history and `v4.0.0` hold them ([ADR-0004](../decisions/0004-simplified-release-process.md) decision 5) |
-| The text of ADR-0002 stays unchanged (2026-11-15) | Its index entry says which decisions are in force |
+| ADR-0002 and ADR-0004 are condensed (2026-12-27) | Most of ADR-0002 is no longer in force, and the migration in ADR-0004 is finished. Both link to their full text at `v5.0.0`. This replaces the decision of 2026-11-15 to leave the text of ADR-0002 unchanged |
 
 ## Standing obligations
 
