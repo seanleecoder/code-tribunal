@@ -96,8 +96,9 @@ does not fail the job.
 Active records and human dispositions are always retained; automatically
 resolved records and total state size are bounded as described under
 [posting and state](../configuration.md#posting-and-state). Overflow is an
-operational failure that makes the `post` job exit nonzero. Inline threads and
-the summary note both carry a hash of their rendered text alone. When a release
+operational failure that makes the `post` job exit nonzero. Inline threads
+carry a hash of their rendered text alone. The summary comment's hash also
+covers the state saved in it. When a release
 renders an unchanged finding differently, each surfaced bot-authored inline
 thread receives one content refresh on its next run; issue IDs, state records,
 and resolution status remain unchanged. A rollback causes one reverse refresh
