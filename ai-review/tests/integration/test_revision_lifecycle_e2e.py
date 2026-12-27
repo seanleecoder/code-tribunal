@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import contextlib
 import importlib
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 from unittest import mock
 
 from ai_review import mock_reviewer
@@ -14,6 +15,7 @@ from ai_review.consensus import build_consensus
 from ai_review.input_bundle import prepare_local_bundle
 from ai_review.memory import decode_state_note_body
 from ai_review.notes import parse_marker
+from ai_review.platform import ReviewPlatformError
 from ai_review.posting import post_consensus
 from ai_review.prompt_render import build_pooled_findings
 from ai_review.schema import (
@@ -29,10 +31,180 @@ TESTS_ROOT = Path(__file__).resolve().parents[1]
 if str(TESTS_ROOT) not in sys.path:
     sys.path.insert(0, str(TESTS_ROOT))
 FakeGitHubClient = importlib.import_module("support.fake_github").FakeGitHubClient
+FakeGitLabClient = importlib.import_module("support.fake_gitlab").FakeGitLabClient
 _e2e_bundle = importlib.import_module("support.e2e_bundle")
 SHIPPED_CONFIG_PATH = importlib.import_module("support.config_yaml").SHIPPED_CONFIG_PATH
 FIXTURE_ROOT = _e2e_bundle.FIXTURE_ROOT
 prepare_simple_bundle = _e2e_bundle.prepare_simple_bundle
+
+
+OPEN, RESOLVED, DELETED = False, True, None
+FAILED = "partial_failed"
+
+
+class Step(NamedTuple):
+    """One event, and what must hold after it.
+
+    ``surface``, ``changed`` (another body), ``fyi``, ``absent`` and
+    ``unconfirmed`` (absence without a quorum) each post a review of a new
+    revision. ``resolve``, ``unresolve`` and ``delete`` are a person acting on the
+    platform. ``calls`` lists the thread resolutions that posting requests and
+    ``listed`` counts surfaced findings in the summary. ``warning`` is text that a
+    warning must contain.
+    """
+
+    event: str
+    thread: bool | None
+    calls: tuple[bool, ...] = ()
+    fault: str = ""
+    status: str = "success"
+    listed: int = 0
+    warning: str = ""
+
+
+FIXED = [Step("surface", OPEN), Step("absent", RESOLVED, calls=(True,))]
+REOPENED = Step("surface", OPEN, calls=(False,))
+
+JOURNEYS = {
+    "returns after confirmed absence": [*FIXED, REOPENED, Step("surface", OPEN)],
+    "returns as advisory first": [*FIXED, Step("fyi", RESOLVED), REOPENED],
+    "resolved by a person while still reported": [
+        Step("surface", OPEN),
+        Step("resolve", RESOLVED),
+        Step("surface", RESOLVED),
+    ],
+    "resolved by a person after the return": [
+        *FIXED,
+        REOPENED,
+        Step("resolve", RESOLVED),
+        Step("surface", RESOLVED),
+    ],
+    "resolved by a person, then confirmed absent": [
+        Step("surface", OPEN),
+        Step("resolve", RESOLVED),
+        Step("absent", RESOLVED, calls=(True,)),
+        REOPENED,
+    ],
+    # A thread that posting has just created is open: it needs no permission to reopen.
+    "first thread after an advisory finding": [
+        Step("fyi", DELETED),
+        Step("absent", DELETED),
+        Step("surface", OPEN, fault="resolution refused"),
+    ],
+    "first thread after a summary fallback": [
+        Step("surface", DELETED, fault="creation refused", listed=1),
+        Step("absent", DELETED),
+        Step("surface", OPEN, fault="resolution refused"),
+    ],
+    # The thread was reopened but the ledger still says resolved.
+    "summary refused, then fixed": [
+        *FIXED,
+        Step("surface", OPEN, calls=(False,), fault="summary refused", status="failed"),
+        Step("absent", RESOLVED, calls=(True,)),
+    ],
+    "response lost, then fixed": [
+        *FIXED,
+        Step("surface", OPEN, calls=(False,), fault="response lost", status=FAILED, listed=1),
+        Step("absent", RESOLVED, calls=(True,)),
+    ],
+    "response lost, then reported again": [
+        *FIXED,
+        Step("surface", OPEN, calls=(False,), fault="response lost", status=FAILED, listed=1),
+        Step("surface", OPEN),
+    ],
+    "response lost, then absence unconfirmed": [
+        *FIXED,
+        Step("surface", OPEN, calls=(False,), fault="response lost", status=FAILED, listed=1),
+        Step("unconfirmed", OPEN),
+        Step("absent", RESOLVED, calls=(True,)),
+    ],
+    "reopened by a person, then still absent": [
+        *FIXED,
+        Step("unresolve", OPEN),
+        Step("absent", RESOLVED, calls=(True,)),
+    ],
+    "reopening refused, then retried": [
+        *FIXED,
+        Step(
+            "surface", RESOLVED, calls=(False,), fault="resolution refused", status=FAILED, listed=1
+        ),
+        REOPENED,
+    ],
+    "reopening refused with a changed body": [
+        *FIXED,
+        Step(
+            "changed", RESOLVED, calls=(False,), fault="resolution refused", status=FAILED, listed=1
+        ),
+    ],
+    # Nothing can be posted to a deleted thread, so the summary lists the finding.
+    "deleted after the fix": [
+        *FIXED,
+        Step("delete", DELETED),
+        Step("surface", DELETED, listed=1),
+        Step("changed", DELETED, listed=1),
+        Step("fyi", DELETED),
+        Step("absent", DELETED),
+    ],
+    "deleted while reported": [
+        Step("surface", OPEN),
+        Step("delete", DELETED),
+        Step("surface", DELETED, listed=1),
+        Step("absent", DELETED, calls=(True,), warning="not listed"),
+        Step("surface", DELETED, listed=1),
+    ],
+    "deleted during the run": [
+        *FIXED,
+        Step(
+            "surface",
+            DELETED,
+            calls=(False,),
+            fault="deleted after listing",
+            status=FAILED,
+            listed=1,
+        ),
+        Step("surface", DELETED, listed=1),
+    ],
+    # A truncated listing is no proof of deletion: the thread reopens once listed.
+    "resolved thread missing from one listing": [
+        *FIXED,
+        Step("surface", RESOLVED, fault="listing truncated", listed=1),
+        REOPENED,
+    ],
+    "open thread missing from one listing": [
+        Step("surface", OPEN),
+        Step("absent", RESOLVED, calls=(True,), fault="listing truncated"),
+        Step("absent", RESOLVED),
+    ],
+    # On GitLab a thread is never listed as ours again once its root note is gone.
+    "closing an unlisted thread refused, then retried": [
+        Step("surface", OPEN),
+        Step(
+            "absent",
+            OPEN,
+            calls=(True,),
+            fault="listing truncated, resolution refused",
+            warning="not listed",
+        ),
+        Step("absent", RESOLVED, calls=(True,), fault="listing truncated"),
+    ],
+}
+
+
+def _is_finding(thread: dict[str, Any]) -> bool:
+    return parse_marker(str(thread["notes"][0]["body"])) is not None
+
+
+def _finding_thread(client: Any) -> dict[str, Any] | None:
+    threads = [item for item in client.list_threads("octo/repo", "7") if _is_finding(item)]
+    assert len(threads) <= 1, f"expected at most one finding thread, got {len(threads)}"
+    return threads[0] if threads else None
+
+
+def _delete_thread(client: Any, thread_id: str) -> None:
+    if hasattr(client, "_comments"):
+        client._comments = [item for item in client._comments if str(item["id"]) != thread_id]
+    else:
+        client.discussions = [item for item in client.discussions if item["id"] != thread_id]
 
 
 class MockScenarioLifecycleTests(unittest.TestCase):
@@ -378,6 +550,108 @@ class MockScenarioLifecycleTests(unittest.TestCase):
         self.assertEqual(p_b["skipped_unchanged"], 0)
         self.assertNotEqual(body_b, body_a)
         self.assertEqual(record["last_posted_body_hash"], parse_marker(body_b)["body_hash"])
+
+    def test_thread_resolution_follows_the_finding_across_revisions(self) -> None:
+        for mode in ("github_reviews", "gitlab_discussions"):
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.dict("os.environ", {"AI_REVIEW_POSTING_MODE": mode}),
+            ):
+                config, manifest, diff_text, bundle = self._bundle(Path(tmp))
+                found = self._batches("blocking", bundle, manifest, config)[:2]
+                changed = self._batches("blocking_alt", bundle, manifest, config)[:2]
+                nothing = self._batches("none", bundle, manifest, config)
+                noise = self._noise_critique(config, manifest, found)
+                consensuses = {
+                    "surface": build_consensus(manifest, found, config),
+                    "changed": build_consensus(manifest, changed, config),
+                    "fyi": build_consensus(manifest, found, config, critique_batches=[noise]),
+                    "absent": build_consensus(manifest, nothing, config),
+                }
+                consensuses["unconfirmed"] = dict(
+                    consensuses["absent"], resolution_eligible_reviewers=[]
+                )
+                for name, steps in JOURNEYS.items():
+                    with self.subTest(name, mode=mode):
+                        fake = FakeGitHubClient if mode == "github_reviews" else FakeGitLabClient
+                        client = fake(head_sha="", diff_text=diff_text)
+                        for number, step in enumerate(steps, 1):
+                            if step.event in consensuses:
+                                client.head_sha = f"{number:040x}"
+                                self._check_post(
+                                    client,
+                                    config,
+                                    dict(manifest, head_sha=client.head_sha),
+                                    consensuses[step.event],
+                                    step,
+                                    f"step {number}: {step}",
+                                )
+                            else:
+                                thread = _finding_thread(client)
+                                assert thread is not None
+                                thread_id = str(thread["id"])
+                                if step.event == "delete":
+                                    _delete_thread(client, thread_id)
+                                else:
+                                    client.resolve_thread(
+                                        "octo/repo", "7", thread_id, step.event == "resolve"
+                                    )
+                            thread = _finding_thread(client)
+                            self.assertEqual(
+                                None if thread is None else thread["resolved"],
+                                step.thread,
+                                f"step {number}: {step}",
+                            )
+
+    def _check_post(
+        self,
+        client: Any,
+        config: ReviewConfig,
+        manifest: dict[str, Any],
+        consensus: Any,
+        step: Step,
+        message: str,
+    ) -> None:
+        calls = []
+        real_resolve, real_list = client.resolve_thread, client.list_threads
+
+        def resolve(project: str, change: str, thread_id: str, resolved: bool) -> Any:
+            calls.append(resolved)
+            if "resolution refused" in step.fault:
+                raise ReviewPlatformError(step.fault)
+            response = real_resolve(project, change, thread_id, resolved)
+            if step.fault == "response lost":
+                raise ReviewPlatformError(step.fault)
+            return response
+
+        def list_threads(*args: Any) -> Any:
+            threads = real_list(*args)
+            if "listing truncated" in step.fault:
+                return [thread for thread in threads if not _is_finding(thread)]
+            if step.fault == "deleted after listing":
+                for thread in filter(_is_finding, threads):
+                    _delete_thread(client, str(thread["id"]))
+            return threads
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(client, "resolve_thread", resolve))
+            stack.enter_context(mock.patch.object(client, "list_threads", list_threads))
+            for fault, method in (
+                ("creation refused", "create_inline_comment"),
+                ("summary refused", "update_state_note"),
+            ):
+                if step.fault == fault:
+                    stack.enter_context(
+                        mock.patch.object(client, method, side_effect=ReviewPlatformError(fault))
+                    )
+            result = post_consensus(client, config, manifest, consensus)
+
+        self.assertEqual(result["status"], step.status, f"{message} {result['warnings']}")
+        self.assertEqual(calls, list(step.calls), message)
+        if step.warning:
+            self.assertTrue(any(step.warning in item for item in result["warnings"]), message)
+        if step.fault != "summary refused":
+            self.assertEqual(result["summary_comment"]["surface_findings"], step.listed, message)
 
     @staticmethod
     def _inline_body(client: FakeGitHubClient) -> str:

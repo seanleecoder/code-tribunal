@@ -90,6 +90,7 @@ unanchored advisories and review-scope exclusions. They are not on the roadmap.
 | Canary live checks (2026-12-24) | Keep a panel and a thread lifecycle on both platforms | Test fakes cannot prove token scope, GraphQL thread resolution or registry pulls. Drop another live step only when an ordinary test covers it and the live platform adds nothing. |
 | CLI image gates (2026-12-24) | Share the plumbing; keep every case | The cases catch a CLI update that changes tool access or output. The test drivers must not ship in the image. |
 | Developer tooling (2026-12-24) | Keep the Termux Ruff installer, `scan_evidence_leaks.py` and `post_result.schema.json` | Development happens on Termux, the [runbook](../evidence/RUNBOOK.md#leak-audit) uses the leak scanner, and the schema describes a versioned output artifact that the canary checks. |
+| Returning findings (2026-12-26) | Reopen a thread once a review had confirmed the finding absent | This includes threads a person resolved with the platform's button before that review, so `post` does not look up who resolved a thread. While the finding is still reported, the button is respected. |
 | User settings (2026-12-24) | Keep timeouts, effort and finding limits | Simplification covers internal tooling only. |
 
 ### Deferred
@@ -163,6 +164,11 @@ caller serialization cover live writers. Same-head retries remain supported;
 lost first-ledger history after a push needs explicit repair. An initial empty
 ledger does not make publication atomic. Revisit stronger recovery only for an
 observed requirement and a separate state/rollback design.
+
+One narrow exception (2026-12-27): `post` corrects an automatically resolved record when
+the thread list it already reads shows that thread open, and lists a finding in the
+summary when its saved thread is missing. It adds no pending state, platform request or
+schema change, and publication is still not atomic.
 
 ## Standing obligations
 

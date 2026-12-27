@@ -13,7 +13,8 @@ Later runs reconcile new consensus against those records.
 3. A changed explanation updates the existing discussion when identity still
    matches.
 4. Sufficient trustworthy reviewers can confirm absence and resolve the record.
-5. An ambiguous match goes to the summary rather than being guessed, and an
+5. A resolved finding that surfaces again reopens its thread.
+6. An ambiguous match goes to the summary rather than being guessed, and an
    absence too few trustworthy reviewers confirm becomes stale.
 
 Reruns against the same state and consensus are designed to update or skip the
@@ -49,11 +50,46 @@ cannot be verified leaves the disposition unchanged. A failed platform resolutio
 preserves the previous disposition for retry.
 
 Resolving a thread only through the platform UI does not create the durable
-`wontfix` disposition. A finding that surfaces again reuses its thread. `post` does
-not reopen that thread, whether it was resolved automatically or through the platform
-UI. The `reopen` command reopens a thread only if the stored record is not already
-open. Deleting the root GitHub review comment also removes the identifier needed to
-resolve or reopen its thread through GraphQL.
+`wontfix` disposition or change the stored record. While reviews still report the
+finding, `post` leaves that thread resolved. The `reopen` command reopens a thread only
+if the stored record is not already open.
+
+## Findings that return
+
+Once enough reviewers confirm that a finding is absent, its record is resolved. If a
+later review surfaces the finding again, `post` reopens the same thread. This includes a
+thread that someone had already resolved through the platform UI, because the absence was
+confirmed before the finding returned. A finding that returns only as an FYI entry stays
+in the summary; its thread reopens if the finding surfaces later. `wontfix`, `refuted`
+and `resolve` commands still apply, so those threads stay resolved.
+
+A finding whose resolved record was [no longer retained](#retention-and-migrations) gets
+a new thread. If reopening fails, `post` reports `partial_failed` and lists the finding in
+the summary. The next run tries again while the record is retained.
+
+`post` also compares automatically resolved records with the threads it lists. If such a
+thread is open again, its record counts as open. This repairs a run that reopened the
+thread but could not save the ledger. It also applies when a person reopens the thread
+through the platform UI: if the next review still confirms the absence, `post` resolves
+the thread again. Reply `/ai-review reopen` to keep it open.
+
+Release 5.0.0 and earlier do not reopen these threads. They stored the returned finding
+as open and left its thread resolved, which looks the same as a thread resolved through
+the platform UI. Later releases therefore leave a thread hidden that way resolved until
+the finding is confirmed absent and returns again.
+
+## Missing threads
+
+If a finding's saved thread is not in the platform's list, `post` does not update, reopen
+or recreate it. A surfaced finding is listed in the summary on every run instead, and
+`post_result.json` has a warning that names the thread. Deleting the thread's first
+comment has this effect. A very long list can also be incomplete, so `post` keeps the
+saved identity and uses the thread again if a later run lists it.
+
+When such a finding is confirmed absent, `post` still asks the platform to resolve the
+thread by its saved ID. If that fails, `post` warns and the record stays open, so the next
+run that confirms the absence tries again. For a deleted thread, this warning repeats but
+does not fail the job.
 
 ## Retention and migrations
 

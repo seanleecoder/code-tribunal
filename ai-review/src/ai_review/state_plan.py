@@ -22,7 +22,7 @@ from .memory import (
     ordered_unique,
     state_overflow_reason,
 )
-from .notes import ExistingReviewDiscussion
+from .notes import ExistingReviewDiscussion, ThreadStates
 from .schema import load_schema, now_iso
 from .summary_render import render_summary_body
 from .types import (
@@ -69,6 +69,46 @@ class StatePlan:
     planned_state: State
     retention: StateRetention
     outcome: PlanOutcome
+    # ``None`` when this run listed no threads, as in a dry run.
+    observed_threads: ThreadStates | None
+
+    def thread_unavailable(self, record: StateRecord) -> bool:
+        """Whether this run's listing lacks the record's saved thread."""
+        return (
+            self.observed_threads is not None and _thread_key(record) not in self.observed_threads
+        )
+
+
+def _thread_key(record: StateRecord) -> tuple[str, int] | None:
+    discussion_id, root_note_id = record.get("discussion_id"), record.get("root_note_id")
+    if discussion_id is None or root_note_id is None:
+        return None
+    return str(discussion_id), root_note_id
+
+
+def _with_observed_reopens(state: State, observed_threads: ThreadStates | None) -> State:
+    """Treat an automatically resolved record as open if its thread is open.
+
+    The previous run may have reopened the thread and then failed to save the
+    ledger, or a person may have reopened it. Without this, a later confirmed
+    absence would see no transition and leave the thread open.
+    """
+    if not observed_threads:
+        return state
+    return cast(
+        State,
+        {
+            **state,
+            "records": [
+                dict(record, status="open")
+                if is_auto_resolved(record)
+                and (key := _thread_key(record)) is not None
+                and observed_threads.get(key) is False
+                else record
+                for record in state["records"]
+            ],
+        },
+    )
 
 
 def _pipeline_id(manifest: dict[str, Any]) -> str:
@@ -315,16 +355,19 @@ def position_side(position: dict[str, Any]) -> str | None:
 
 def _desired_discussion_resolved(
     record: StateRecord,
-    prior_status: dict[str, StateRecordStatus | None],
+    prior: StateRecord | None,
 ) -> bool | None:
-    if record.get("status") in SETTLED_STATUSES and prior_status.get(
-        record["issue_id"]
-    ) != record.get("status"):
+    prior_status = prior.get("status") if prior is not None else None
+    if record.get("status") in SETTLED_STATUSES and prior_status != record.get("status"):
         return True
-    if (
-        record.get("human_disposition") == "reopen"
-        and prior_status.get(record["issue_id"]) != "open"
-    ):
+    # A thread created in this run is already open, so only a saved one reopens.
+    if prior is None or _thread_key(prior) is None or _thread_key(prior) != _thread_key(record):
+        return None
+    if record.get("human_disposition") == "reopen" and prior_status != "open":
+        return False
+    # The finding returned after a review confirmed it absent. A thread that a
+    # person resolved while it was still reported has an open prior record.
+    if record.get("status") == "open" and is_auto_resolved(prior):
         return False
     return None
 
@@ -333,14 +376,12 @@ def planned_thread_resolutions(
     records: list[StateRecord], base_records: list[StateRecord]
 ) -> list[tuple[StateRecord, bool]]:
     """Return each threaded record whose resolution must change, with its target."""
-    prior_status: dict[str, StateRecordStatus | None] = {
-        record["issue_id"]: record.get("status") for record in base_records
-    }
+    prior_records = {record["issue_id"]: record for record in base_records}
     resolutions = []
     for record in records:
         if record.get("discussion_id") is None:
             continue
-        desired = _desired_discussion_resolved(record, prior_status)
+        desired = _desired_discussion_resolved(record, prior_records.get(record["issue_id"]))
         if desired is not None:
             resolutions.append((record, desired))
     return resolutions
@@ -470,8 +511,10 @@ def plan_state(
     inline_candidates: list[FindingGroup],
     fyi_groups: list[FindingGroup],
     human_commands: dict[str, str],
+    observed_threads: ThreadStates | None,
 ) -> StatePlan:
     outcome = PlanOutcome(warnings=[])
+    persisted_state = _with_observed_reopens(persisted_state, observed_threads)
     pipeline_id = _pipeline_id(manifest)
     base_records = [
         record
@@ -530,6 +573,10 @@ def plan_state(
         elif previous is not None and previous.get("status") in HUMAN_HELD_STATUSES:
             status = previous["status"]
             human_disposition = human_disposition or status
+        elif group["decision"] == "fyi" and previous is not None and is_auto_resolved(previous):
+            # An advisory return stays in the summary. Storing it as open would
+            # keep a later surfaced return from reopening the thread.
+            status = "resolved"
         group_plan.record = cast(
             StateRecord,
             _record_for_group(
@@ -607,4 +654,5 @@ def plan_state(
         planned_state=processed_state,
         retention=retention,
         outcome=outcome,
+        observed_threads=observed_threads,
     )

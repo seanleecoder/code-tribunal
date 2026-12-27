@@ -76,11 +76,7 @@ class FakeGitHubClient:
             replies.sort(key=lambda n: (str(n.get("created_at", "")), n.get("id", 0)))
             thread["notes"] = [root_note] + replies
 
-        return (
-            list(threads_by_id.values())
-            + orphans
-            + [self._issue_thread(comment) for comment in self._issue_comments]
-        )
+        return list(threads_by_id.values()) + orphans
 
     def add_reply(
         self, thread_id: int, body: str, author_id: int = 42, author_login: str = "bot"
@@ -137,7 +133,7 @@ class FakeGitHubClient:
             if comment["id"] == comment_id:
                 comment["body"] = body
                 return comment
-        raise RuntimeError("missing comment")
+        raise GitHubReviewPlatformError(f"404 Not Found: comment {comment_id}")
 
     def resolve_thread(
         self,
@@ -146,11 +142,11 @@ class FakeGitHubClient:
         thread_id: str,
         resolved: bool = True,
     ) -> dict[str, Any]:
-        self.resolved_threads[str(thread_id)] = resolved
-        for thread in self.list_threads(project_id_or_path, change_id):
-            if thread["id"] == str(thread_id):
-                return thread
-        return {"id": str(thread_id), "resolved": resolved, "notes": []}
+        for comment in self._comments:
+            if str(comment["id"]) == str(thread_id):
+                self.resolved_threads[str(thread_id)] = resolved
+                return self._thread(comment)
+        raise GitHubReviewPlatformError(f"review thread {thread_id} not found via GraphQL")
 
     def list_state_notes(
         self, project_id_or_path: str | int, change_id: str | int
@@ -260,8 +256,3 @@ class FakeGitHubClient:
         raw_user = comment.get("user")
         user = raw_user if isinstance(raw_user, dict) else {}
         return {**comment, "author": {"id": user.get("id"), "username": user.get("login")}}
-
-    def _issue_thread(self, comment: dict[str, Any]) -> dict[str, Any]:
-        note = self._normalize_issue_comment(comment)
-        note.setdefault("resolved", False)
-        return {"id": str(comment["id"]), "notes": [note], "resolved": False}

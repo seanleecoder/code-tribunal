@@ -10,6 +10,7 @@ from pathlib import Path
 
 import ai_review.notes as notes_module
 from ai_review.notes import (
+    bot_thread_states,
     parse_review_note,
 )
 from ai_review.render import render_body
@@ -325,6 +326,33 @@ class ReviewNoteParsingTests(PostCase):
         self.assertEqual(parsed_literal["title"], "line one\nline two")
         self.assertEqual(encoded_body, literal_body)
         self.assertEqual(encoded_hash, literal_hash)
+
+    def test_bot_thread_states_reads_both_platforms_and_ignores_other_authors(self) -> None:
+        def root(note_id: int, author: int = 10, **flags: bool) -> dict[str, object]:
+            return {"id": note_id, "body": "no marker", "author": {"id": author}, **flags}
+
+        states = bot_thread_states(
+            [
+                {"id": "github", "resolved": False, "notes": [root(1, resolved=False)]},
+                {"id": "gitlab", "notes": [root(2, resolved=True)]},
+                {"id": "conflicting", "resolved": False, "notes": [root(3, resolved=True)]},
+                {"id": "unreported", "notes": [root(4)]},
+                {"id": "stranger", "resolved": False, "notes": [root(5, author=99)]},
+                {"id": "reply", "resolved": False, "notes": [root(6, author=99), root(7)]},
+                {"id": "empty", "resolved": False, "notes": []},
+            ],
+            bot_author_id=10,
+        )
+
+        self.assertEqual(
+            states,
+            {
+                ("github", 1): False,
+                ("gitlab", 2): True,
+                ("conflicting", 3): True,
+                ("unreported", 4): None,
+            },
+        )
 
 
 if __name__ == "__main__":

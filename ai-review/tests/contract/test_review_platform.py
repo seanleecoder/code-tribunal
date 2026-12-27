@@ -211,9 +211,9 @@ def test_platform_creates_and_updates_a_thread(factory: Any, project: str) -> No
 def test_platform_resolves_and_reopens_a_thread(factory: Any, project: str) -> None:
     """Reopen is the other direction of the same call, and it is load-bearing.
 
-    A human `wontfix` resolves a thread and a later reappearance reopens it, so a
-    platform that acknowledged `resolved=False` without applying it would strand
-    the finding as settled.
+    Confirmed absence resolves a thread and the finding's return reopens it, as
+    does `/ai-review reopen`. A platform that acknowledged `resolved=False`
+    without applying it would hide the finding.
     """
     platform = _platform(factory())
     thread = _open_thread(platform, project)

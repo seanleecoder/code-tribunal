@@ -19,7 +19,7 @@ from .memory import (
     load_state_from_notes,
     normalize_state,
 )
-from .notes import index_ai_review_discussions
+from .notes import ThreadStates, bot_thread_states, index_ai_review_discussions
 from .platform import ReviewPlatform, ReviewPlatformError
 from .render import platform_comment_limit, render_body
 from .schema import now_iso
@@ -229,6 +229,13 @@ def post_inline(
                 else:
                     result["updated_discussions"] += 1
                 continue
+            if state_plan.thread_unavailable(existing):
+                result["warnings"].append(
+                    f"thread {existing['discussion_id']} for {post_group['issue_id']} was not "
+                    "found; listed the finding in the summary"
+                )
+                summary_fallback_groups.append(group)
+                continue
             _update_existing_inline_discussion(
                 client,
                 manifest,
@@ -303,6 +310,13 @@ def finalize_state(
     )
     for record, desired in resolutions:
         discussion_id = record["discussion_id"]
+        previous = prior_records.get(record["issue_id"])
+        unlisted = state_plan.thread_unavailable(record)
+        if unlisted and not desired:
+            # Keep the resolved status, so that the thread still reopens if a
+            # later run lists it.
+            record.update(rolled_back_resolution(record, previous))
+            continue
         try:
             client.resolve_thread(
                 manifest["project_id"],
@@ -314,9 +328,24 @@ def finalize_state(
                 result["resolved_discussions"] += 1
         except ReviewPlatformError as exc:
             action = "resolve" if desired else "unresolve"
-            result["status"] = "partial_failed"
-            result["warnings"].append(f"failed to {action} thread {discussion_id}: {exc}")
-            record.update(rolled_back_resolution(record, prior_records.get(record["issue_id"])))
+            if unlisted:
+                # The thread may be deleted, which must not fail every run. The
+                # rollback below makes the next confirmed absence try again.
+                result["warnings"].append(
+                    f"thread {discussion_id} is not listed and could not be resolved: {exc}"
+                )
+            else:
+                result["status"] = "partial_failed"
+                result["warnings"].append(f"failed to {action} thread {discussion_id}: {exc}")
+            record.update(rolled_back_resolution(record, previous))
+            if not desired:
+                # The finding's only thread is still resolved, so list it too.
+                summary_fallback_groups.extend(
+                    plan.group
+                    for plan in state_plan.inline_plans
+                    if plan.record is record
+                    and not any(plan.group is listed for listed in summary_fallback_groups)
+                )
     final_state, overflow = _process_state_for_persistence(
         {
             **state_plan.planned_state,
@@ -428,6 +457,7 @@ class PostContext:
     # The loaded ledger's own comment: the summary to update.
     summary_note: SummaryNote | None
     human_commands: dict[str, str]
+    observed_threads: ThreadStates | None
 
 
 def prepare_post_context(
@@ -499,6 +529,9 @@ def prepare_post_context(
         persisted_state=persisted_state,
         summary_note=SummaryNote(ledger.note_id, ledger.summary_body_hash) if ledger else None,
         human_commands=human_commands,
+        observed_threads=(
+            None if dry_run else bot_thread_states(raw_discussions, bot_author_id=bot_author_id)
+        ),
     )
 
 
@@ -551,6 +584,7 @@ def post_consensus(
         inline_candidates,
         fyi_groups,
         context.human_commands,
+        context.observed_threads,
     )
     result["warnings"].extend(state_plan.outcome.warnings)
     result["stale_unverified"] += state_plan.outcome.stale_unverified

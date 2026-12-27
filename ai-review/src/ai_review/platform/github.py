@@ -308,9 +308,6 @@ class GitHubReviewPlatform:
         comments = self._get_all_pages(
             f"/repos/{self._repo(project_id_or_path)}/pulls/{change_id}/comments"
         )
-        issue_comments = self._get_all_pages(
-            f"/repos/{self._repo(project_id_or_path)}/issues/{change_id}/comments"
-        )
 
         threads_by_id: dict[int, Thread] = {}
         orphans: list[Thread] = []
@@ -353,14 +350,7 @@ class GitHubReviewPlatform:
             replies.sort(key=lambda n: (str(n.get("created_at", "")), n.get("id", 0)))
             thread["notes"] = [root_note] + replies
 
-        # GitHub summary comments live in PR issue comments rather than PR review
-        # comments. Include issue comments as thread-shaped notes so shared summary
-        # upsert code can discover and update an existing summary marker.
-        return (
-            list(threads_by_id.values())
-            + orphans
-            + [self._thread_from_issue_comment(comment) for comment in issue_comments]
-        )
+        return list(threads_by_id.values()) + orphans
 
     def create_inline_comment(
         self, project_id_or_path: str | int, change_id: str | int, body: str, position: Position
@@ -661,12 +651,6 @@ class GitHubReviewPlatform:
                 f"expected configured bot login {self._bot_login!r}"
             )
         return normalized
-
-    @classmethod
-    def _thread_from_issue_comment(cls, comment: dict[str, Any]) -> Thread:
-        note = cls._normalize_issue_comment(comment)
-        note.setdefault("resolved", False)
-        return {"id": str(comment.get("id")), "notes": [note], "resolved": False}
 
     @staticmethod
     def _thread_from_comment(comment: dict[str, Any]) -> Thread:

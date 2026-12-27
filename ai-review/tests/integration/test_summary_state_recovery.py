@@ -3,6 +3,8 @@ from __future__ import annotations
 import copy
 import importlib
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -352,13 +354,18 @@ def test_compacted_github_threads_are_not_recovered_as_absent_findings(
     assert post_consensus(client, config, manifest, consensus)["created_discussions"] == 7
     consensus["groups"] = []
     assert post_consensus(client, config, manifest, consensus)["resolved_discussions"] == 7
-    assert len(decode_state_note_body(client.state_notes[0]["body"])["records"]) == 5
+    retained = decode_state_note_body(client.state_notes[0]["body"])["records"]
+    assert len(retained) == 5
+    retained_ids = {record["discussion_id"] for record in retained}
 
+    # Someone reopened the threads whose records were evicted.
     real_listing = client.list_threads
 
     def rest_listing(*args: object) -> list[dict]:
         threads = real_listing(*args)
         for thread in threads:
+            if thread["id"] in retained_ids:
+                continue
             thread["resolved"] = False
             for note in thread["notes"]:
                 note["resolved"] = False
@@ -376,30 +383,13 @@ def test_compacted_github_threads_are_not_recovered_as_absent_findings(
             assert {record["status"] for record in records} == {"resolved"}
 
 
-def test_resurfaced_compacted_github_finding_gets_a_visible_thread() -> None:
-    fixtures = PostCase()
-    client = FakeGitHubClient(head_sha="head", diff_text="")
-    config = fixtures._config(mode="github_reviews")
-    manifest = fixtures._manifest("head")
-    consensus = fixtures._consensus()
-    base = consensus["groups"][0]
-    groups = [
-        dict(copy.deepcopy(base), issue_id=f"{n:064x}", source_finding_ids=[f"{n + 100:064x}"])
-        for n in range(7)
-    ]
-    consensus["groups"] = groups
-    assert post_consensus(client, config, manifest, consensus)["created_discussions"] == 7
-    consensus["groups"] = []
-    assert post_consensus(client, config, manifest, consensus)["resolved_discussions"] == 7
-    retained_ids = {
-        record["issue_id"]
-        for record in decode_state_note_body(client.state_notes[0]["body"])["records"]
-    }
-    assert len(retained_ids) == 5
-    consensus["groups"] = [next(group for group in groups if group["issue_id"] not in retained_ids)]
+@contextmanager
+def _real_github_listing(client: Any) -> Iterator[None]:
+    """List the fake's threads through the real adapter.
 
-    # Exercise the real GitHub listing: REST comment payloads carry no resolution
-    # flag, while GraphQL supplies the state of the corresponding review thread.
+    REST comment payloads carry no resolution flag, while GraphQL supplies the
+    state of the corresponding review thread.
+    """
     platform = GitHubReviewPlatform("https://api.github.test", "token", session=object())
 
     def pages(path: str) -> list[dict]:
@@ -437,6 +427,32 @@ def test_resurfaced_compacted_github_finding_gets_a_visible_thread() -> None:
             side_effect=lambda _, change: platform.list_threads("octo/repo", change),
         ),
     ):
+        yield
+
+
+def test_resurfaced_compacted_github_finding_gets_a_visible_thread() -> None:
+    fixtures = PostCase()
+    client = FakeGitHubClient(head_sha="head", diff_text="")
+    config = fixtures._config(mode="github_reviews")
+    manifest = fixtures._manifest("head")
+    consensus = fixtures._consensus()
+    base = consensus["groups"][0]
+    groups = [
+        dict(copy.deepcopy(base), issue_id=f"{n:064x}", source_finding_ids=[f"{n + 100:064x}"])
+        for n in range(7)
+    ]
+    consensus["groups"] = groups
+    assert post_consensus(client, config, manifest, consensus)["created_discussions"] == 7
+    consensus["groups"] = []
+    assert post_consensus(client, config, manifest, consensus)["resolved_discussions"] == 7
+    retained_ids = {
+        record["issue_id"]
+        for record in decode_state_note_body(client.state_notes[0]["body"])["records"]
+    }
+    assert len(retained_ids) == 5
+    consensus["groups"] = [next(group for group in groups if group["issue_id"] not in retained_ids)]
+
+    with _real_github_listing(client):
         result = post_consensus(client, config, manifest, consensus)
     assert result["status"] == "success"
     assert result["created_discussions"] == 1
@@ -449,6 +465,42 @@ def test_resurfaced_compacted_github_finding_gets_a_visible_thread() -> None:
     rerun = post_consensus(client, config, manifest, consensus)
     assert rerun["status"] == "success"
     assert rerun["created_discussions"] == 0
+
+
+@pytest.mark.parametrize("root_deleted", [False, True])
+def test_summary_comment_id_does_not_hide_a_returning_github_finding(root_deleted: bool) -> None:
+    """Issue comments and review comments are separate resources, so IDs may match."""
+    config, manifest, client, consensus = _setup("github_reviews")
+    groups = consensus["groups"]
+    assert post_consensus(client, config, manifest, consensus)["status"] == "success"
+    root_id = client._comments[0]["id"]
+    client._issue_comments[0]["id"] = root_id
+
+    with _real_github_listing(client):
+        consensus["groups"] = []
+        assert post_consensus(client, config, manifest, consensus)["resolved_discussions"] == 1
+        if root_deleted:
+            client._comments.clear()
+        consensus["groups"] = groups
+        with patch.object(client, "resolve_thread", wraps=client.resolve_thread) as resolve:
+            result = post_consensus(client, config, manifest, consensus)
+
+    assert result["status"] == "success"
+    assert result["created_discussions"] == 0
+    assert result["summary_comment"]["surface_findings"] == int(root_deleted)
+    if root_deleted:
+        resolve.assert_not_called()
+        assert any(f"thread {root_id} " in warning for warning in result["warnings"])
+        assert client._comments == []
+    else:
+        resolve.assert_called_once_with(
+            manifest["project_id"], manifest["merge_request_iid"], str(root_id), False
+        )
+        assert client.resolved_threads[str(root_id)] is False
+        assert [comment["id"] for comment in client._comments] == [root_id]
+    assert [note["id"] for note in client.state_notes] == [root_id]
+    (record,) = decode_state_note_body(client.state_notes[0]["body"])["records"]
+    assert (record["discussion_id"], record["root_note_id"]) == (str(root_id), root_id)
 
 
 @pytest.mark.parametrize("new_slug", ["owner/renamed", "new-owner/repo"])

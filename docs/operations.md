@@ -29,7 +29,10 @@ and [`test_publish_e2e.py`](../ai-review/tests/integration/test_publish_e2e.py).
 A failed thread resolution or reopening also reports `partial_failed`. The state
 retains the previous status and human disposition, so repairing platform access
 and rerunning can retry the command. The structured result includes the platform
-error before the CLI exits nonzero.
+error before the CLI exits nonzero. If a surfaced finding's thread could not be
+reopened, the summary lists the finding. A thread that is
+[missing from the platform's list](reference/revision-lifecycle.md#missing-threads)
+is a warning, not a failure.
 
 ## Concurrency
 
@@ -49,7 +52,10 @@ on that revision is also valid. Do not mix artifacts. If artifacts have expired,
 start from prepare. An interrupted first ledger write followed by another push
 still needs the deliberate [missing-ledger repair](#missing-ledger-repair).
 Writing an empty ledger first would not serialize writers or make thread and
-ledger updates atomic, and could hide orphaned threads. The current protocol and
+ledger updates atomic, and could hide orphaned threads. If a run reopened a thread
+but could not save the ledger, the next run sees the open thread and
+[corrects the record](reference/revision-lifecycle.md#findings-that-return), also on a
+newer revision. This covers only retained records of listed threads. The current protocol and
 caller-supplied serialization requirement remain in force.
 
 ## Observability and artifacts

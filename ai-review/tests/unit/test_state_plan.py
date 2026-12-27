@@ -17,7 +17,7 @@ from typing import Any, cast
 
 from ai_review.config import ReviewConfig
 from ai_review.memory import find_matching_record
-from ai_review.state_plan import MAX_ALIASES_PER_FAMILY, plan_state
+from ai_review.state_plan import MAX_ALIASES_PER_FAMILY, plan_state, planned_thread_resolutions
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support.config_yaml import runtime_config  # noqa: E402
@@ -125,6 +125,7 @@ def _plan(
     fyi: list[dict[str, Any]] | None = None,
     commands: dict[str, str] | None = None,
     state: dict[str, Any] | None = None,
+    observed: dict[tuple[str, int], bool | None] | None = None,
 ) -> Any:
     return plan_state(
         config if config is not None else _config(),
@@ -134,6 +135,7 @@ def _plan(
         cast(Any, inline or []),
         cast(Any, fyi or []),
         commands or {},
+        observed,
     )
 
 
@@ -282,6 +284,36 @@ class PlanStateWithoutClientTests(unittest.TestCase):
 
     def _ambiguous_group(self) -> dict[str, Any]:
         return dict(_group("9" * 64), decision="fyi")
+
+    def test_an_observed_open_thread_reopens_only_an_automatic_resolution(self) -> None:
+        issue_id = "a" * 64
+        record = _matching_record(issue_id, status="resolved")
+        thread = (record["discussion_id"], record["root_note_id"])
+        for name, disposition, observed, expected in (
+            ("open", None, {thread: False}, "stale_unverified"),
+            ("resolved", None, {thread: True}, "resolved"),
+            ("not reported", None, {thread: None}, "resolved"),
+            ("another root", None, {(thread[0], thread[1] + 1): False}, "resolved"),
+            ("not listed", None, {}, "resolved"),
+            ("dry run", None, None, "resolved"),
+            ("human resolve", "resolve", {thread: False}, "resolved"),
+        ):
+            with self.subTest(name):
+                persisted = dict(record, human_disposition=disposition)
+                plan = _plan(
+                    persisted=[persisted], consensus=_consensus(eligible=[]), observed=observed
+                )
+
+                self.assertEqual(self._status_of(plan, issue_id), expected)
+                self.assertEqual(persisted["status"], "resolved")
+
+    def test_an_observed_open_thread_does_not_resolve_ambiguity(self) -> None:
+        candidates = [dict(item, status="resolved") for item in self._ambiguous_candidates()]
+        observed = {(item["discussion_id"], item["root_note_id"]): False for item in candidates}
+        plan = _plan(persisted=candidates, fyi=[self._ambiguous_group()], observed=observed)
+
+        self.assertEqual([item["status"] for item in plan.planned_records], ["stale", "stale"])
+        self.assertEqual(planned_thread_resolutions(plan.planned_records, plan.base_records), [])
 
     def test_ambiguous_group_protects_its_candidates(self) -> None:
         for min_resolution in (1, 2):

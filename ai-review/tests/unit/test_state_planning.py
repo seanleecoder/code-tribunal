@@ -5,6 +5,7 @@ import sys
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from ai_review.commands import collect_human_commands
 from ai_review.memory import decode_state_note_body, encode_state_note
@@ -165,6 +166,7 @@ class StatePlanningTests(PostCase):
             [group],
             [],
             {},
+            None,
         )
 
         self.assertEqual(plan.outcome.stale_unverified, 0)
@@ -196,6 +198,7 @@ class StatePlanningTests(PostCase):
             [current_group],
             [],
             {current_group["issue_id"]: "wontfix", stale_group["issue_id"]: "resolve"},
+            None,
         )
 
         planned_by_id = {record["issue_id"]: record for record in plan.planned_records}
@@ -226,6 +229,7 @@ class StatePlanningTests(PostCase):
             [],
             [],
             {},
+            None,
         )
 
         self.assertEqual(plan.planned_records[0]["status"], "resolved")
@@ -247,6 +251,7 @@ class StatePlanningTests(PostCase):
             [],
             [],
             {},
+            None,
         )
 
         self.assertEqual(plan.planned_records[0]["status"], "stale_unverified")
@@ -267,6 +272,7 @@ class StatePlanningTests(PostCase):
             [group],
             [],
             {},
+            None,
         )
 
         self.assertEqual(
@@ -331,6 +337,7 @@ class StatePlanningTests(PostCase):
             [group],
             [],
             {},
+            None,
         )
         outcome = post_inline(
             client,
@@ -374,6 +381,7 @@ class StatePlanningTests(PostCase):
             [group],
             [],
             {group["issue_id"]: "resolve"},
+            None,
         )
 
         finalized = finalize_state(
@@ -428,6 +436,7 @@ class StatePlanningTests(PostCase):
             [group],
             [],
             {group["issue_id"]: "resolve"},
+            None,
         )
 
         finalized = finalize_state(
@@ -471,6 +480,7 @@ class StatePlanningTests(PostCase):
             [group],
             [],
             {group["issue_id"]: "resolve"},
+            None,
         )
         state_plan.planned_records[0]["discussion_id"] = "new-discussion"
         result = _initial_post_result(
@@ -525,6 +535,7 @@ class StatePlanningTests(PostCase):
             [group],
             [],
             {group["issue_id"]: "reopen"},
+            None,
         )
 
         finalized = finalize_state(
@@ -677,35 +688,87 @@ class StatePlanningTests(PostCase):
         self.assertEqual(len(logs.output), 2)
 
     def test_desired_discussion_resolved_tracks_only_state_transitions(self) -> None:
-        base_record = self._state_record(self._consensus()["groups"][0])
+        def record(status: str, disposition: str | None = None) -> Any:
+            return dict(
+                self._state_record(self._consensus()["groups"][0]),
+                status=status,
+                human_disposition=disposition,
+            )
 
-        resolved_record = dict(base_record, status="resolved")
-        self.assertIs(
-            _desired_discussion_resolved(resolved_record, {base_record["issue_id"]: "open"}),
-            True,
-        )
-        self.assertIsNone(
-            _desired_discussion_resolved(resolved_record, {base_record["issue_id"]: "resolved"})
-        )
+        no_thread = {"discussion_id": None, "root_note_id": None}
+        cases: list[tuple[str, Any, Any, bool | None]] = [
+            ("absent", record("resolved"), record("open"), True),
+            ("still absent", record("resolved"), record("resolved"), None),
+            ("wontfix", record("wontfix", "wontfix"), record("open"), True),
+            ("reopen", record("open", "reopen"), record("resolved", "resolve"), False),
+            ("already open", record("open", "reopen"), record("open"), None),
+            ("returned", record("open"), record("resolved"), False),
+            # A deleted `/ai-review resolve` comment leaves only its disposition.
+            ("human resolve", record("open", "resolve"), record("resolved", "resolve"), None),
+            ("still open", record("open"), record("open"), None),
+            ("was stale", record("open"), record("stale"), None),
+            ("was unverified", record("open"), record("stale_unverified"), None),
+            ("new", record("open"), None, None),
+            ("first thread", record("open"), dict(record("resolved"), **no_thread), None),
+            (
+                "first thread, reopen",
+                record("open", "reopen"),
+                dict(record("resolved", "resolve"), **no_thread),
+                None,
+            ),
+        ]
+        for name, planned, prior, expected in cases:
+            with self.subTest(name):
+                self.assertIs(_desired_discussion_resolved(planned, prior), expected)
 
-        wontfix_record = dict(base_record, status="wontfix")
-        self.assertIs(
-            _desired_discussion_resolved(wontfix_record, {base_record["issue_id"]: "open"}),
-            True,
-        )
+    def test_failed_automatic_reopen_is_retried_on_the_next_run(self) -> None:
+        from ai_review.memory import KEEP_AUTO_RESOLVED_RECORDS
+        from ai_review.platform.base import ReviewPlatformError
 
-        reopened_record = dict(
-            base_record,
-            status="open",
-            human_disposition="reopen",
+        # Compaction keeps the records matched by the newest runs. The fixture
+        # records come from run gl-1-1, so this run's failed reopen outranks them.
+        manifest = dict(self._manifest("head"), run_id="gl-2-1")
+        consensus = dict(self._consensus(), run_id="gl-2-1")
+        group = consensus["groups"][0]
+        returning = dict(self._state_record(group), status="resolved")
+        others = [
+            dict(
+                self._state_record(
+                    group,
+                    issue_id=f"{index:064x}",
+                    discussion_id=f"other-{index}",
+                    source_ids=[f"{index + 100:064x}"],
+                ),
+                status="resolved",
+            )
+            for index in range(1, KEEP_AUTO_RESOLVED_RECORDS + 1)
+        ]
+        client = StatePostClient("head", self._state_with_records([*others, returning]))
+        client.discussions.append(self._existing_discussion(group, resolved=True))
+
+        def saved_records() -> dict[str, Any]:
+            records = decode_state_note_body(client.mr_notes[-1]["body"])["records"]
+            return {item["issue_id"]: item for item in records}
+
+        with mock.patch.object(
+            client, "resolve_thread", side_effect=ReviewPlatformError("simulated outage")
+        ):
+            failed = post_consensus(client, self._config(), manifest, consensus)
+
+        self.assertEqual(failed["status"], "partial_failed")
+        self.assertTrue(any("failed to unresolve" in item for item in failed["warnings"]))
+        # One of the six resolved records was evicted, but not the failed one.
+        self.assertEqual(len(saved_records()), KEEP_AUTO_RESOLVED_RECORDS)
+        self.assertEqual(saved_records()[group["issue_id"]]["status"], "resolved")
+        self.assertIsNone(saved_records()[group["issue_id"]]["human_disposition"])
+
+        retried = post_consensus(client, self._config(), manifest, consensus)
+
+        self.assertEqual(retried["status"], "success")
+        self.assertEqual(
+            client.resolve_calls, [{"discussion_id": "existing-discussion", "resolved": False}]
         )
-        self.assertIs(
-            _desired_discussion_resolved(reopened_record, {base_record["issue_id"]: "resolved"}),
-            False,
-        )
-        self.assertIsNone(
-            _desired_discussion_resolved(reopened_record, {base_record["issue_id"]: "open"})
-        )
+        self.assertEqual(saved_records()[group["issue_id"]]["status"], "open")
 
 
 class AlwaysOnStateTests(PostCase):
