@@ -71,7 +71,8 @@ issue-tracker integration. See
 | Reject every nonzero exit, even with a valid answer (2026-11-26) | Claude's fallback to an earlier answer applies only at exit 0 |
 | Keep timeouts, effort and finding limits as settings (2026-12-24) | Simplification covers internal tooling only |
 | Rejected: structured output only for every seat (2026-10-14) | Needs an ADR |
-| Rejected: one prompt for review and critique; no effort per seat (2026-10-14) | No reason was recorded |
+| Rejected: one prompt for review and critique (2026-10-14) | The two tasks have different inputs, tools and answer formats |
+| Rejected: no effort setting per seat (2026-10-14) | The right effort depends on the model |
 | Claude keeps stream-json (2026-11-27) | It carries the repository-tool health and the canary's proof of a read |
 | OpenCode keeps text answers (2026-11-27) | Its v2 CLI cannot enforce a schema while generating |
 | No further rewrite of the shell launchers (2026-11-01) | They only check prerequisites and start the CLI |
@@ -113,7 +114,7 @@ pending state, request or schema change.
 | One grouped Renovate pull request a week, on Monday (2026-12-23) | Major versions get their own, and known vulnerabilities in direct npm and Python dependencies are fixed at once. One bad update blocks its group |
 | No minimum age for a dependency release (2026-10-19) | Updates take the latest release, also in manual `.pin` files |
 | The canary keeps a panel and a thread lifecycle on both platforms (2026-12-24) | Fakes cannot prove token scopes, GraphQL thread resolution or registry pulls. Drop a live step only if a test covers it and the live platform adds nothing |
-| Rejected: one canary for both platforms (2026-10-14) | No reason was recorded |
+| Rejected: one canary for both platforms (2026-10-14) | A pass on one platform does not prove the other |
 | The canary fails if a seat does not read the fixture (2026-11-26) | Ordinary reviews without tool calls stay valid |
 | `hostile` stays a checklist item (2026-11-27) | Publication enforces only `panel` and `lifecycle`. A change needs an amendment of ADR-0004 |
 | 3.0.0 shipped without a live fork test on GitHub (2026-11-01) | No separate authorized namespace was available for a fork. It is a [coverage gap](../evidence/RUNBOOK.md#carried-coverage-gaps), not a waiver |
