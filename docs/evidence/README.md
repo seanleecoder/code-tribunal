@@ -1,43 +1,34 @@
 # Live evidence
 
-Live evidence complements executable tests; it does not replace them. Whatever an
-operator publishes from a live run (a release body, a CHANGELOG limitation, a change
-request, a retained artifact) carries only sanitized identifiers, digests, outcomes
-and audit results. Never publish credentials, CLI session material, private consumer
-coordinates, proprietary source, or sensitive model content.
+Live runs complement the tests; they do not replace them. In anything you publish from a live run,
+include only cleaned identifiers, digests, outcomes and audit results. Never publish credentials,
+CLI session files, private project names, proprietary source or sensitive model content.
 
-| Page | Contents |
-|---|---|
-| [`RUNBOOK.md`](RUNBOOK.md) | operator mechanics for live checks, manual diagnosis of canary campaigns, and the [carried coverage gaps](RUNBOOK.md#carried-coverage-gaps) |
-| [`CONSUMER-PROJECTS.md`](CONSUMER-PROJECTS.md) | the public demo consumers the canary and manual checks use, and their per-release setup |
+- [Runbook](RUNBOOK.md): the canary, diagnosis, manual checks and
+  [coverage gaps](RUNBOOK.md#carried-coverage-gaps).
+- [Consumer projects](CONSUMER-PROJECTS.md): the public demo projects and their setup.
 
-## Per-release evidence
-
-From 2.1.0, a release is traced by its signed tag and the canary run its release
-body cites, together with that run's verdicts; see the
-[release process](../development/release-process.md).
-
-Releases up to 2.0.3 used generated evidence records. Their notes and records stay
-at each tag, for example
-[`v2.0.3:release/`](https://github.com/seanleecoder/code-tribunal/tree/v2.0.3/release)
-and [`v2.0.3:docs/evidence/`](https://github.com/seanleecoder/code-tribunal/tree/v2.0.3/docs/evidence).
+**Per release,** the evidence is the signed tag, the canary run that the release notes cite, and
+that run's verdicts; see the [release process](../development/release-process.md). Releases up to
+2.0.3 have generated records at their tags, for example
+[`v2.0.3:release/`](https://github.com/seanleecoder/code-tribunal/tree/v2.0.3/release) and
+[`v2.0.3:docs/evidence/`](https://github.com/seanleecoder/code-tribunal/tree/v2.0.3/docs/evidence).
 
 ## Live versus regression coverage
 
-Live runs spend real tokens and platform quota, so they cover only what a test
-cannot stand in for.
+Live runs cost tokens and quota, so they cover only what a test cannot prove.
 
 | Behavior | Proven by |
 |---|---|
-| Image identity, OCI revision labels, provenance | canary `verify-candidate` |
-| Real review and critique on every seat, both platforms | canary `panel` |
-| Posting and state lifecycle on the real platform APIs | canary `lifecycle` (mock reviewers); `test_post.py`, `integration/test_publish_e2e.py`, `integration/test_revision_lifecycle_e2e.py` |
-| Protected-credential withholding on GitLab | canary `hostile`; prepare failing closed without a platform token in `test_input_bundle.py` |
+| Image identity, revision labels, provenance | canary `verify-candidate` |
+| Real review and critique by every seat on both platforms | canary `panel` |
+| Threads and state on the real platform APIs | canary `lifecycle` with mock reviewers; `test_post.py`, `integration/test_publish_e2e.py`, `integration/test_revision_lifecycle_e2e.py` |
+| GitLab withholds protected credentials | canary `hostile`; `test_input_bundle.py` for prepare without a token |
 | GitLab composition audit | `test_verify_pipeline_trust.py`, `test_gitlab_hostile_canary.py` |
-| Snapshot symlink containment | `test_input_bundle.py` |
+| Symlinks in the snapshot | `test_input_bundle.py` |
 | Artifact and configuration integrity | `test_consensus_integrity.py` |
-| GitHub revision races and the HTTP 406 path | `test_input_bundle.py`, `test_github_platform.py`; the windows are too narrow to reproduce live |
-| Stale-head no-op | `test_post.py`; last driven live by the 4.0.0 canary |
-| `refuted` disposition | `integration/test_publish_e2e.py` on both platform fakes; last driven live by the 4.0.0 canary |
-| Below-quorum FYI and the inline-unmappable summary fallback | `integration/test_publish_e2e.py`, `test_post.py` |
-| Finding identity across line movement | `integration/test_revision_lifecycle_e2e.py`, `test_anchors.py` |
+| GitHub revision races and HTTP 406 | `test_input_bundle.py`, `test_github_platform.py`; too brief to reproduce live |
+| Stale head | `test_post.py`; last live in the 4.0.0 canary |
+| `refuted` | `integration/test_publish_e2e.py` on both fakes; last live in the 4.0.0 canary |
+| Too little support (FYI), and findings that cannot be posted inline | `integration/test_publish_e2e.py`, `test_post.py` |
+| A finding keeps its identity when lines move | `integration/test_revision_lifecycle_e2e.py`, `test_anchors.py` |
