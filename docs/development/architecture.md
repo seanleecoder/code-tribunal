@@ -1,144 +1,95 @@
 # Architecture and trust boundaries
 
-Code Tribunal separates model-controlled proposal generation from deterministic
-policy and platform mutation.
+Models only propose findings. Deterministic code decides which ones become threads, and only
+that code can write to the platform.
 
-| Operation | Trust level | Responsibility |
+| Stage | Trust | Job |
 |---|---|---|
-| Prepare | trusted deterministic container | Bind revision, diff, config, prior state, and contained snapshot |
-| Review/critique | untrusted model output in reviewer container | Produce schema-constrained proposals and assessments |
-| Consensus | trusted deterministic container | Validate evidence identity/integrity, group, vote, and decide policy |
-| Post | trusted deterministic container | Reconcile state, mutate platform discussions/comments, and report publication health as the terminal job's exit status |
+| Prepare | trusted | Ties the diff, snapshot, configuration, saved state and revision together |
+| Review, critique | untrusted model output | Writes findings and assessments that must match a schema |
+| Consensus | trusted | Checks that the artifacts belong together, groups findings and decides |
+| Post | trusted | Updates threads, summary and state. Its exit status says only whether publishing worked |
 
-Reviewer subprocesses receive an allowlisted environment containing only their
-selected credential and runtime controls; platform tokens stay in the trusted
-prepare and post jobs. Snapshot containment, state authenticity, cross-stage
-bindings, and the open egress risk are described in the
-[security model](../SECURITY_MODEL.md).
+Reviewer processes get their provider credential, never a platform token. The
+[security model](../SECURITY_MODEL.md) covers isolation, state and network risks.
 
-GitHub has one reusable implementation in
-[`.github/workflows/ai-review-reusable.yml`](../../.github/workflows/ai-review-reusable.yml).
-Consumers call it at a release SHA; this repository's small caller uses the same
-commit. The canary installs a candidate-pinned reusable workflow
-and caller in its temporary demo branch. No copied template or synchronization
-writer remains.
+GitHub has one
+[reusable workflow](../../.github/workflows/ai-review-reusable.yml), which users call at a release
+commit. This repository's own caller and the canary use the same workflow. GitLab has one
+[template](../../ai-review/ci/review.gitlab-ci.yml).
 
 ## Compatibility boundary
 
-The supported public surface is versioned configuration, versioned input/output
-artifacts, published container and template behavior, documented operator
-commands, and current thread/state behavior. Private Python helpers and internal
-module paths, logger names and exact log prose, fixture internals, undocumented
-environment variables, and orchestration artifacts removed within a release
-migration are not compatibility surfaces. Refactor or delete those private seams
-instead of preserving wrappers for them.
+Supported: versioned configuration and artifacts, the published behavior of containers and
+templates, documented commands, and thread and state behavior.
+
+Not supported: Python modules and helpers, logger names, exact log text, test fixtures,
+undocumented variables, and orchestration files removed in a release migration. Change or delete
+these freely; do not keep wrappers for them.
 
 ## Module ownership
 
-JSON schemas own artifact shapes at model, file and platform-state boundaries.
-`types.py` supplies internal annotations for Python consumers, not an independent
-wire contract: annotations need not enumerate every schema field. Producer tests
-validate concrete output against the shipped schemas; admission tests reject
-malformed transported artifacts, and state tests exercise encoding and decoding.
-Do not add a reflection-based schema/type parity checker.
+Dependencies point from platform code to orchestration to pure planning and policy.
+[`test_import_boundaries.py`](../../ai-review/tests/unit/test_import_boundaries.py) enforces it
+for the modules marked *pure*: they cannot import a platform client or `requests`.
 
-Dependencies point from platform transport into orchestration and then into pure
-planning and policy modules. Guidance, not a checked contract — there are
-deliberately no line-count assertions. What *is* enforced lives in
-`ai-review/tests/unit/test_import_boundaries.py`: the pure modules cannot import
-a platform client or `requests`, and `consensus_errors` cannot import anything
-from the package at all.
+| Module | Owns |
+|---|---|
+| `input_bundle.py` | Prepare: revision, diff, snapshot and prior state |
+| `config.py`, `reviewers.py` | Configuration and its digest; the reviewer registry |
+| `adapter_runner.py` | Running one reviewer for one stage |
+| `reviewer_setup.py` | CLI arguments, private state, workspaces and schemas for a reviewer |
+| `adapter_process.py`, `adapter_output.py`, `adapter_artifacts.py` | Reviewer process and environment; parsing its output; redacted diagnostics |
+| `opencode_client.py`, `codex_repo_tools.py` | The OpenCode reviewer; Codex's repository tools |
+| `schema.py` | Schema validation, and building and checking outcomes |
+| `outcomes.py` (*pure*) | Admitting outcome files that CI transported |
+| `consensus.py` | Consensus entry point and reducer |
+| `grouping.py`, `critique.py` (*pure*) | Grouping findings; applying critiques |
+| `consensus_policy.py` | The only surface/FYI decision, `apply_group_decision` |
+| `run_health.py` (*pure*) | Review health. It feeds no decision |
+| `post.py`, `posting.py` | Post entry point; the only layer that changes the platform |
+| `state_plan.py`, `summary_render.py`, `notes.py` (*pure*) | Planning state changes; the summary comment; parsing markers and notes |
+| `memory.py` | Encoding, checking and compacting saved state |
+| `commands.py` | `/ai-review` commands and who may use them. It calls the platform |
+| `consensus_errors.py` (*pure*) | One exception. It imports nothing from the package, which prevents an import cycle |
 
-| Module | Owns | Platform access |
-|---|---|---|
-| `config.py` | Configuration parsing, defaults, frozen runtime settings, and the full-config digest | no |
-| `reviewers.py` | The trusted first-party reviewer registry | no |
-| `input_bundle.py` | `python -m ai_review.input_bundle`; revision binding, diff collection, snapshot containment, and prior-state loading for the manifest | yes |
-| `schema.py` | Schema loading and validation, outcome construction, and authoring finalization | no |
-| `memory.py` | State encoding and decoding, hash and author checks, change binding, and compaction | no |
-| `post.py` | `python -m ai_review.post` entry point only | via `posting` |
-| `posting.py` | Mutation orchestration: the one network layer for posting | yes |
-| `state_plan.py` | Pure state planning and record transitions | **never** |
-| `summary_render.py` | Summary-comment body composition and size fitting | **never** |
-| `notes.py` | Marker and review-note parsing | **never** |
-| `commands.py` | `/ai-review` command collection and author authorization | yes |
-| `consensus.py` | `python -m ai_review.consensus`; the deterministic reducer API | no |
-| `consensus_policy.py` | The one surface/FYI decision, `apply_group_decision` | no |
-| `grouping.py` | Path/category buckets and complete-link grouping by anchor/fingerprint identity | **never** |
-| `critique.py` | Critique application and group re-decision | **never** |
-| `run_health.py` | Observational run health: job rows, grade, and the job-log rendering; feeds no decision | **never** |
-| `consensus_errors.py` | `ConsensusIntegrityError`, nothing else | **never** |
-| `adapter_runner.py` | `python -m ai_review.adapter_runner`; `run_adapter` | no |
-| `adapter_output.py` | Reviewer output parsing and root normalization | no |
-| `adapter_process.py` | Adapter subprocess lifecycle and environment | no |
-| `reviewer_setup.py` | Registry-declared CLI arguments, isolated state, snapshot workspaces, schema transport, and Claude's build-time acceptance probe | no |
-| `adapter_artifacts.py` | Redacted parse/timeout diagnostic writing | no |
-| `outcomes.py` | Shared stage outcome loading and run/config/filename admission | **never** |
-| `opencode_client.py` | The OpenCode seat, launched by the runner as a module: native v2 config, isolated server environment and the authenticated loopback session client | no |
+JSON schemas define the artifacts; `types.py` only annotates them and need not list every field.
+Do not add a checker that compares the two.
 
-These rules are worth stating because breaking them is silent:
+Breaking one of these rules causes no obvious error:
 
-- Trusted prepare resolves image defaults, custom YAML and environment overrides
-  once into frozen `ReviewConfig` settings. The complete v4 document travels in
-  the manifest; downstream entry points admit it without interpreting their
-  environment or reading YAML. Run/config digests still bind evidence at CI
-  transport boundaries.
-- Artifact versions are not read across image pairs. Producers and consumers run
-  from one pinned pair with fresh artifacts from prepare; there is no online
-  reader for an older configuration, batch, consensus or state version.
-- The reviewer registry selects each seat's launcher (a shell adapter, or a
-  module run under the runner's own interpreter) and the output codec for the
-  pinned adapter invocation. `_load_adapter_json` decodes that transport and
-  passes the explicit stage to the shared root normalizer; no decoder guesses
-  another reviewer's transport from stdout. Codex's `exec --json` codec checks
-  execution health before content: a terminal failure, an unavailable code-mode
-  host or wholly failed repository-tool attempts invalidate even a well-formed
-  final answer. The admission rules live in the `_load_codex_stream` docstring
-  and are pinned by the [image gate](testing.md#codex-image-gate).
-- Codex runs without a shell. Review reads the snapshot through the trusted
-  [`codex_repo_tools`](../../ai-review/src/ai_review/codex_repo_tools.py) MCP
-  server that the registry configures; it is standard-library only and imports
-  nothing from the runner. See the
-  [ADR-0003 amendment](../decisions/0003-product-invariants-and-complexity-envelope.md#amendment-2026-11-17-no-shell-codex)
-  and the [image gate](testing.md#codex-image-gate).
-- The same registry declares CLI arguments, effort flags, schema transport,
-  isolated state directories and environment settings. `reviewer_setup` prepares
-  them for the shell seats and OpenCode; review receives a copied snapshot and
-  critique an empty working root. The shell adapters only check prerequisites
-  and invoke the CLI. Claude's image-build acceptance probe uses the runtime
-  argument builder, so it cannot drift to a different flag or schema combination.
-- `_coerce_adapter_root` in `adapter_output.py` is the **single** normalization
-  point every reviewer seat funnels through. Do not add a second one.
-- Model authoring contracts contain finding content and diff coordinates, or
-  short critique references. `schema` projects and validates authoring fields,
-  resolves locations against the prepared diff, and supplies runtime metadata.
-  The critique pool is validated before rendering and retained in runner memory;
-  its on-disk copy is diagnostic, never an authority after the model runs.
-- Consensus uses only current-run evidence and writes signature-derived group
-  IDs in `consensus.v3`. Posting matches each group against the complete latest
-  state once, preserves a matched thread's historical ID, and routes ambiguous
-  or already-claimed matches to the summary without changing the decision.
-- State v2 lives inside the summary; rendering reserves room for the complete
-  ledger, supported returned thread-ID sizes, and health section before
-  truncating visible findings. Posting uses the current group's prepared anchor
-  and context aliases, with no additional diff fetch or scan. The state schema
-  validates reads and writes and defines the supported ID bounds used by
-  preflight. Change binding lives in `memory.load_state_from_notes`: GitLab
-  project IDs remain strict, while GitHub's authenticated PR comment binds the
-  repository and its mutable owner/name slug is refreshed on load. Prepare and
-  post carry no v1 decoder and reject v1 ledgers; the offline converter ships
-  only in `v3.1.1` (see [convert a v1 ledger](../operations.md#convert-a-v1-ledger)).
-- Each finding/critique batch is the complete execution outcome. `schema`
-  constructs and validates outcomes, with count arithmetic in `validate_outcome`;
-  `outcomes` admits transported files for both critique pooling and consensus.
-  One pure quality helper derives eligibility and accepted/omitted counts from
-  the payload. Health reads no files and remains observational.
-- `consensus_errors.py` exists solely to break an import cycle: `critique`
-  raises `ConsensusIntegrityError`, and the class is defined partway down
-  `consensus.py`, so importing it from there fails on a partially-initialized
-  module. `critique` must import it from `consensus_errors`, never from
-  `consensus`.
+**Configuration and versions**
 
-`posting.post_inline` and `posting.finalize_state` mutate the shared
-`PostResult` dict and `StatePlan.planned_records` **in place**. That is the
-contract callers rely on; converting either to returned deltas is a redesign.
+- Prepare resolves defaults, YAML and variables once. Later stages use the configuration in the
+  manifest and never read YAML or their own environment for it.
+- Producers and consumers come from one image pair. Nothing reads an older artifact or state
+  version. The v1 state converter exists only in `v3.1.1`; see
+  [convert a v1 ledger](../operations.md#convert-a-v1-ledger).
+
+**Reviewers**
+
+- The registry chooses each reviewer's launcher and output decoder. No decoder guesses the
+  format, and `_coerce_adapter_root` is the only place that normalizes a decoded answer.
+- Codex's decoder checks that the run was healthy before it reads the answer. The rules are in
+  the docstring of `_load_codex_stream`, and the [image gate](testing.md#codex-image-gate) tests
+  them.
+- Codex has no shell
+  ([decision](../decisions/0003-product-invariants-and-complexity-envelope.md#amendment-2026-11-17-no-shell-codex)).
+  `codex_repo_tools.py` uses only the standard library and imports nothing from the runner.
+- A review gets a copy of the snapshot, a critique an empty folder. Shell adapters only check
+  prerequisites and start the CLI. The image build probes Claude with the runtime's own argument
+  builder, so the two cannot differ.
+- Models write only content and diff positions, or short critique references. `schema.py` checks
+  positions against the prepared diff and adds all metadata. The runner keeps the critique pool
+  in memory; the copy on disk is for diagnosis only.
+- One batch file is the complete outcome of a job.
+
+**Posting and state**
+
+- Each group is matched once against the complete saved state. A match keeps its old ID; an
+  unclear match goes to the summary. Neither changes the decision.
+- The summary reserves room for the state and health before it shortens findings.
+- The state schema checks every read and write. State is tied to its change: on GitLab by a
+  strict project ID, on GitHub by the authenticated comment, because a repository can be renamed.
+- `posting.post_inline` and `posting.finalize_state` change the shared result and planned records
+  **in place**, and callers rely on that.

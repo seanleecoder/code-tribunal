@@ -1,6 +1,6 @@
 # Contributor setup
 
-Use Python 3.15, matching CI and the container runtime, from the repository root:
+Use Python 3.15, as CI and the containers do. From the repository root:
 
 ```bash
 python3 -m venv .venv
@@ -12,82 +12,49 @@ export PATH="$PWD/.venv/bin:$PATH"
 make quality
 ```
 
-`make quality` is the same blocking command used by repository CI. It runs the
-Markdown link checks, Ruff lint and format checks, pytest with coverage,
-whole-package mypy, supply-chain validation, and zizmor's workflow pin audits.
-The Lychee installer selects the reviewed native archive for Linux x86-64 or
-macOS Intel/Apple Silicon and verifies its pinned SHA-256 before placing it on
-the local `PATH`; the gate never compiles or silently skips the tool.
+`make quality` is the gate that CI runs. You can run its parts alone:
 
-`make` selects the checkout's `.venv/bin/python` when present. Override `PYTHON`
-with an **absolute** project interpreter when checking a disposable source copy.
-The Ruff and mypy gates check executed versions against `requirements-dev.txt`.
+| Command | Checks |
+|---|---|
+| `make docs-check` | Markdown links and anchors, with Lychee |
+| `make lint` | Ruff lint and format |
+| `make test` | pytest with coverage. `unittest` cannot run the whole suite |
+| `make typecheck` | mypy on the whole package |
+| `make supply-chain` | Image and package pins |
+| `make workflow-pins` | Pins in GitHub workflows, with zizmor |
 
-### Termux development profile
+- `make` uses `.venv/bin/python` if it exists. To use another interpreter, set `PYTHON` to an
+  **absolute** path.
+- Ruff and mypy must have the versions in `requirements-dev.txt`.
+- The Lychee installer supports Linux x86-64 and macOS, and verifies a pinned SHA-256.
+- Without `GH_TOKEN`, zizmor runs offline and skips `ref-version-mismatch`. CI runs it.
 
-Test installs in a disposable venv first; do not overwrite an existing
-environment with system packages enabled.
+`make review-local REVIEWER=claude` and `make consensus-local` run the pipeline with a mock
+reviewer and no credentials. They write to `.ai-review-local/`, or to `LOCAL_OUT`.
 
-Ruff's ordinary Android source build requires a native Rust toolchain. On
-Termux aarch64 this explicit setup downloads the same pinned upstream static
-musllinux executable and Python shim from PyPI, checks the download against
-PyPI's published SHA-256 (transfer integrity, not a reviewed pin) and probes the
-actual executable without installing incompatible wheel metadata:
+## Termux development profile
 
-```bash
-.venv/bin/python scripts/install_termux_ruff.py
-make lint
-```
+Try installs in a disposable virtual environment first. Some tools have no Android build:
 
-The pinned mypy needs `ast-serialize>=0.13.1,<1`. No Android wheel was
-available in the audited release; building it requires Rust/maturin. A fresh
-requirements install remains blocked without native build prerequisites; other
-native dependencies can need them too. Do not call copied packages a clean
-bootstrap or hide missing dependencies with `--no-deps` or a false `pip check`.
+- **Ruff:** run `.venv/bin/python scripts/install_termux_ruff.py`. It downloads the pinned static
+  Linux build from PyPI and compares it with the SHA-256 that PyPI publishes. That proves an
+  intact download, not a reviewed pin.
+- **mypy:** it needs `ast-serialize>=0.13.1,<1`, which needs Rust and maturin to build. If mypy
+  itself is installed, use its Python parser (COMPAT-011):
 
-If mypy itself is already provisioned, this explicit developer profile keeps
-strict checking and selects its Python parser:
+  ```bash
+  make quality MYPY_FLAGS=--no-native-parser
+  ```
 
-```bash
-make quality MYPY_FLAGS=--no-native-parser
-```
+- **Lychee:** install the version in `ai-review/images/lychee.pin` yourself.
+- **zizmor:** put the program from its `musllinux` wheel, at the version in
+  `requirements-dev.txt`, in `.venv/bin` or `~/.local/bin`.
 
-COMPAT-011 is not native parser or CI parity; report the missing parser
-dependency with local successes. The reviewed Lychee archive installer supports
-no Android target: provision native Lychee at the `ai-review/images/lychee.pin`
-version separately. Put the static musllinux zizmor executable pinned in
-`requirements-dev.txt` in `.venv/bin` or `~/.local/bin`, then expose those paths
-explicitly in noninteractive shells:
+Put both folders on `PATH`, also in noninteractive shells:
 
 ```bash
 export PATH="$PWD/.venv/bin:$HOME/.local/bin:$PATH"
-lychee --version
-zizmor --version
 ```
 
-Offline zizmor still lacks CI's authenticated `ref-version-mismatch` audit.
-
-### Focused commands
-
-```bash
-make docs-check
-make test
-make lint
-make typecheck
-make review-local REVIEWER=claude
-make consensus-local
-```
-
-`make test` runs pytest, which is the only supported test command: parts of the
-suite are pytest-style functions that `unittest` cannot collect, so there is no
-fallback runner. Install the pinned development dependencies from
-`requirements-dev.txt` before running it. The pinned Lychee binary must also be
-on `PATH`, installed as shown in the first code block, and so must `zizmor`.
-`requirements-dev.txt` installs it everywhere except Android, where PyPI has no
-wheel; there, put the `zizmor` binary from its `musllinux` wheel on `PATH`.
-Without `GH_TOKEN`, zizmor runs offline and skips `ref-version-mismatch`, which
-CI runs with a token. Ruff parses the Python
-sources during linting; image builds retain their compilation pass.
-
-Local harness output defaults to `.ai-review-local/`; set `LOCAL_OUT` to keep it
-elsewhere. Mock mode requires no provider credentials.
+This profile does not equal CI. Report the missing parser together with your results. Do not hide
+missing dependencies with `--no-deps`, or call an environment of copied packages a clean install.
