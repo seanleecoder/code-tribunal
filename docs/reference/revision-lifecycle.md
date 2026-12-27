@@ -80,11 +80,16 @@ the finding is confirmed absent and returns again.
 
 ## Missing threads
 
-If a finding's saved thread is not in the platform's list, `post` does not try to change
+If a finding's saved thread is not in the platform's list, `post` does not update, reopen
 or recreate it. A surfaced finding is listed in the summary on every run instead, and
 `post_result.json` has a warning that names the thread. Deleting the thread's first
 comment has this effect. A very long list can also be incomplete, so `post` keeps the
 saved identity and uses the thread again if a later run lists it.
+
+When such a finding is confirmed absent, `post` still asks the platform to resolve the
+thread by its saved ID. If that fails, `post` warns and the record stays open, so the next
+run that confirms the absence tries again. For a deleted thread, this warning repeats but
+does not fail the job.
 
 ## Retention and migrations
 

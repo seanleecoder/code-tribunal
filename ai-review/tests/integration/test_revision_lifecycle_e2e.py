@@ -49,7 +49,8 @@ class Step(NamedTuple):
     ``unconfirmed`` (absence without a quorum) each post a review of a new
     revision. ``resolve``, ``unresolve`` and ``delete`` are a person acting on the
     platform. ``calls`` lists the thread resolutions that posting requests and
-    ``listed`` counts surfaced findings in the summary.
+    ``listed`` counts surfaced findings in the summary. ``warning`` is text that a
+    warning must contain.
     """
 
     event: str
@@ -58,6 +59,7 @@ class Step(NamedTuple):
     fault: str = ""
     status: str = "success"
     listed: int = 0
+    warning: str = ""
 
 
 FIXED = [Step("surface", OPEN), Step("absent", RESOLVED, calls=(True,))]
@@ -147,7 +149,7 @@ JOURNEYS = {
         Step("surface", OPEN),
         Step("delete", DELETED),
         Step("surface", DELETED, listed=1),
-        Step("absent", DELETED),
+        Step("absent", DELETED, calls=(True,), warning="not listed"),
         Step("surface", DELETED, listed=1),
     ],
     "deleted during the run": [
@@ -170,8 +172,20 @@ JOURNEYS = {
     ],
     "open thread missing from one listing": [
         Step("surface", OPEN),
-        Step("absent", OPEN, fault="listing truncated"),
-        Step("absent", RESOLVED, calls=(True,)),
+        Step("absent", RESOLVED, calls=(True,), fault="listing truncated"),
+        Step("absent", RESOLVED),
+    ],
+    # On GitLab a thread is never listed as ours again once its root note is gone.
+    "closing an unlisted thread refused, then retried": [
+        Step("surface", OPEN),
+        Step(
+            "absent",
+            OPEN,
+            calls=(True,),
+            fault="listing truncated, resolution refused",
+            warning="not listed",
+        ),
+        Step("absent", RESOLVED, calls=(True,), fault="listing truncated"),
     ],
 }
 
@@ -603,7 +617,7 @@ class MockScenarioLifecycleTests(unittest.TestCase):
 
         def resolve(project: str, change: str, thread_id: str, resolved: bool) -> Any:
             calls.append(resolved)
-            if step.fault == "resolution refused":
+            if "resolution refused" in step.fault:
                 raise ReviewPlatformError(step.fault)
             response = real_resolve(project, change, thread_id, resolved)
             if step.fault == "response lost":
@@ -612,7 +626,7 @@ class MockScenarioLifecycleTests(unittest.TestCase):
 
         def list_threads(*args: Any) -> Any:
             threads = real_list(*args)
-            if step.fault == "listing truncated":
+            if "listing truncated" in step.fault:
                 return [thread for thread in threads if not _is_finding(thread)]
             if step.fault == "deleted after listing":
                 for thread in filter(_is_finding, threads):
@@ -634,6 +648,8 @@ class MockScenarioLifecycleTests(unittest.TestCase):
 
         self.assertEqual(result["status"], step.status, f"{message} {result['warnings']}")
         self.assertEqual(calls, list(step.calls), message)
+        if step.warning:
+            self.assertTrue(any(step.warning in item for item in result["warnings"]), message)
         if step.fault != "summary refused":
             self.assertEqual(result["summary_comment"]["surface_findings"], step.listed, message)
 

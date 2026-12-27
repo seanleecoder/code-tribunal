@@ -311,11 +311,11 @@ def finalize_state(
     for record, desired in resolutions:
         discussion_id = record["discussion_id"]
         previous = prior_records.get(record["issue_id"])
-        if state_plan.thread_unavailable(record):
+        unlisted = state_plan.thread_unavailable(record)
+        if unlisted and not desired:
             # Keep the resolved status, so that the thread still reopens if a
             # later run lists it.
-            if not desired:
-                record.update(rolled_back_resolution(record, previous))
+            record.update(rolled_back_resolution(record, previous))
             continue
         try:
             client.resolve_thread(
@@ -328,8 +328,15 @@ def finalize_state(
                 result["resolved_discussions"] += 1
         except ReviewPlatformError as exc:
             action = "resolve" if desired else "unresolve"
-            result["status"] = "partial_failed"
-            result["warnings"].append(f"failed to {action} thread {discussion_id}: {exc}")
+            if unlisted:
+                # The thread may be deleted, which must not fail every run. The
+                # rollback below makes the next confirmed absence try again.
+                result["warnings"].append(
+                    f"thread {discussion_id} is not listed and could not be resolved: {exc}"
+                )
+            else:
+                result["status"] = "partial_failed"
+                result["warnings"].append(f"failed to {action} thread {discussion_id}: {exc}")
             record.update(rolled_back_resolution(record, previous))
             if not desired:
                 # The finding's only thread is still resolved, so list it too.
