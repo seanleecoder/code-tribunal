@@ -83,6 +83,8 @@ failure. Use the smallest relevant tests; consult the
 [testing guide](docs/development/testing.md) for contract/golden changes and the
 [release guide](docs/development/release-process.md) for release work.
 
+Keep documentation short: follow [Writing docs](CONTRIBUTING.md#writing-docs).
+
 When a spec is completed, update or delete its active index entry and delete the
 completed spec file; git history retains it. Never keep obsolete implementation
 instructions as current product documentation.
