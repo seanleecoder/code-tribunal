@@ -29,6 +29,7 @@ TESTS_ROOT = Path(__file__).resolve().parents[1]
 if str(TESTS_ROOT) not in sys.path:
     sys.path.insert(0, str(TESTS_ROOT))
 FakeGitHubClient = importlib.import_module("support.fake_github").FakeGitHubClient
+FakeGitLabClient = importlib.import_module("support.fake_gitlab").FakeGitLabClient
 _e2e_bundle = importlib.import_module("support.e2e_bundle")
 SHIPPED_CONFIG_PATH = importlib.import_module("support.config_yaml").SHIPPED_CONFIG_PATH
 FIXTURE_ROOT = _e2e_bundle.FIXTURE_ROOT
@@ -378,6 +379,112 @@ class MockScenarioLifecycleTests(unittest.TestCase):
         self.assertEqual(p_b["skipped_unchanged"], 0)
         self.assertNotEqual(body_b, body_a)
         self.assertEqual(record["last_posted_body_hash"], parse_marker(body_b)["body_hash"])
+
+    def test_a_returning_finding_reopens_only_a_thread_closed_by_absence(self) -> None:
+        # Each step is an event and whether the thread is resolved after it.
+        # "button" is a person resolving the thread on the platform.
+        opened, closed = False, True
+        journeys = {
+            "absence": [
+                ("surface", opened),
+                ("absent", closed),
+                ("surface", opened),
+                ("surface", opened),
+            ],
+            "advisory return": [
+                ("surface", opened),
+                ("absent", closed),
+                ("fyi", closed),
+                ("surface", opened),
+            ],
+            "button while still reported": [
+                ("surface", opened),
+                ("button", closed),
+                ("surface", closed),
+            ],
+            "button after the return": [
+                ("surface", opened),
+                ("absent", closed),
+                ("surface", opened),
+                ("button", closed),
+                ("surface", closed),
+            ],
+            "button, then absence": [
+                ("surface", opened),
+                ("button", closed),
+                ("absent", closed),
+                ("surface", opened),
+            ],
+        }
+        unresolves = {
+            "absence": 1,
+            "advisory return": 1,
+            "button while still reported": 0,
+            "button after the return": 1,
+            "button, then absence": 1,
+        }
+        for mode in ("github_reviews", "gitlab_discussions"):
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.dict("os.environ", {"AI_REVIEW_POSTING_MODE": mode}),
+            ):
+                config, manifest, diff_text, bundle = self._bundle(Path(tmp))
+                found = self._batches("blocking", bundle, manifest, config)[:2]
+                noise = self._noise_critique(config, manifest, found)
+                consensuses = {
+                    "surface": build_consensus(manifest, found, config),
+                    "fyi": build_consensus(manifest, found, config, critique_batches=[noise]),
+                    "absent": build_consensus(
+                        manifest, self._batches("none", bundle, manifest, config), config
+                    ),
+                }
+                self.assertEqual(
+                    {
+                        name: [group["decision"] for group in consensus["groups"]]
+                        for name, consensus in consensuses.items()
+                    },
+                    {"surface": ["surface"], "fyi": ["fyi"], "absent": []},
+                )
+                for name, steps in journeys.items():
+                    with self.subTest(name, mode=mode):
+                        client = (
+                            FakeGitHubClient(head_sha=manifest["head_sha"], diff_text=diff_text)
+                            if mode == "github_reviews"
+                            else FakeGitLabClient(
+                                head_sha=manifest["head_sha"], diff_text=diff_text
+                            )
+                        )
+                        targets: list[bool] = []
+                        for number, (event, resolved) in enumerate(steps, 1):
+                            if event == "button":
+                                thread = self._sole_finding_thread(client)
+                                client.resolve_thread("octo/repo", "7", str(thread["id"]), True)
+                            else:
+                                with mock.patch.object(
+                                    client, "resolve_thread", wraps=client.resolve_thread
+                                ) as resolve:
+                                    result = post_consensus(
+                                        client, config, manifest, consensuses[event]
+                                    )
+                                targets += [call.args[3] for call in resolve.call_args_list]
+                                self.assertEqual(result["status"], "success")
+                                self.assertEqual(result["summary_comment"]["surface_findings"], 0)
+                            self.assertIs(
+                                self._sole_finding_thread(client)["resolved"],
+                                resolved,
+                                f"step {number}: {event}",
+                            )
+                        self.assertEqual(targets.count(False), unresolves[name])
+
+    @staticmethod
+    def _sole_finding_thread(client: Any) -> dict[str, Any]:
+        threads = [
+            thread
+            for thread in client.list_threads("octo/repo", "7")
+            if parse_marker(str(thread["notes"][0]["body"]))
+        ]
+        assert len(threads) == 1, f"expected one finding thread, got {len(threads)}"
+        return cast(dict[str, Any], threads[0])
 
     @staticmethod
     def _inline_body(client: FakeGitHubClient) -> str:

@@ -38,8 +38,10 @@ skipped publication because a newer commit superseded it. Check in this order:
 2. **The review ran completely.** The health in the summary is `full`.
 3. **Nothing is waiting for you.** There are no open review threads and no "Findings
    not posted inline".
-4. **No resolved thread hides a finding.** If a finding returns after its thread was
-   resolved, the thread stays resolved and the summary does not list it. Open
+4. **No resolved thread hides a finding.** If someone resolves a thread with the
+   platform's button while reviews still report the finding, the thread stays resolved
+   and the summary does not list it. In release 5.0.0 and earlier, this also happens
+   when a finding returns after its thread was resolved automatically. Open
    `consensus.json` from the same run. On GitHub it is in the `ai-review-consensus`
    artifact. On GitLab it is in the artifacts of the `consensus_ai_review` job. A
    finding with `"decision": "surface"` still needs attention, unless someone with the
@@ -79,7 +81,8 @@ The health line in its summary comment starts with:
 ## How to answer
 
 - **You agree:** fix it and push. If the next review no longer finds the problem and
-  enough reviewers completed, the thread is resolved for you.
+  enough reviewers completed, the thread is resolved for you. If the problem comes back
+  later, the thread reopens.
 - **The finding is wrong:** reply `/ai-review refuted` in its thread.
 - **It is right, but you accept the risk:** reply `/ai-review wontfix` in its thread.
 

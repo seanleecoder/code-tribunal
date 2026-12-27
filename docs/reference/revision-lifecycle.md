@@ -13,7 +13,8 @@ Later runs reconcile new consensus against those records.
 3. A changed explanation updates the existing discussion when identity still
    matches.
 4. Sufficient trustworthy reviewers can confirm absence and resolve the record.
-5. An ambiguous match goes to the summary rather than being guessed, and an
+5. A resolved finding that surfaces again reopens its thread.
+6. An ambiguous match goes to the summary rather than being guessed, and an
    absence too few trustworthy reviewers confirm becomes stale.
 
 Reruns against the same state and consensus are designed to update or skip the
@@ -49,11 +50,28 @@ cannot be verified leaves the disposition unchanged. A failed platform resolutio
 preserves the previous disposition for retry.
 
 Resolving a thread only through the platform UI does not create the durable
-`wontfix` disposition. A finding that surfaces again reuses its thread. `post` does
-not reopen that thread, whether it was resolved automatically or through the platform
-UI. The `reopen` command reopens a thread only if the stored record is not already
-open. Deleting the root GitHub review comment also removes the identifier needed to
-resolve or reopen its thread through GraphQL.
+`wontfix` disposition or change the stored record. While reviews still report the
+finding, `post` leaves that thread resolved. The `reopen` command reopens a thread only
+if the stored record is not already open. Deleting the root GitHub review comment also
+removes the identifier needed to resolve or reopen its thread through GraphQL.
+
+## Findings that return
+
+Once enough reviewers confirm that a finding is absent, its record is resolved. If a
+later review surfaces the finding again, `post` reopens the same thread. This includes a
+thread that someone had already resolved through the platform UI, because the absence was
+confirmed before the finding returned. A finding that returns only as an FYI entry stays
+in the summary; its thread reopens if the finding surfaces later. `wontfix`, `refuted`
+and `resolve` commands still apply, so those threads stay resolved.
+
+A finding whose resolved record was [no longer retained](#retention-and-migrations) gets
+a new thread. If reopening fails, `post` reports `partial_failed` and the next run tries
+again while the record is retained.
+
+Release 5.0.0 and earlier do not reopen these threads. They stored the returned finding
+as open and left its thread resolved, which looks the same as a thread resolved through
+the platform UI. Later releases therefore leave a thread hidden that way resolved until
+the finding is confirmed absent and returns again.
 
 ## Retention and migrations
 

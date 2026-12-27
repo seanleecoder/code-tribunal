@@ -13,6 +13,12 @@ versioning. Entries before 3.0.0 are in the
 - The Claude reviewer no longer sends Claude Code usage metrics to Anthropic. The
   runner now sets `DISABLE_TELEMETRY=1` for it, which also stops Claude Code from
   fetching feature flags.
+- A finding that returns after a review confirmed it was gone now reopens its thread.
+  Until now the thread stayed resolved and the summary did not list the finding. This
+  includes threads that someone had resolved with the platform's button before the
+  finding was confirmed gone. Threads that an earlier release already left resolved this
+  way are not reopened; see
+  [findings that return](docs/reference/revision-lifecycle.md#findings-that-return).
 
 ### Security
 

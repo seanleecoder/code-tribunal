@@ -315,16 +315,16 @@ def position_side(position: dict[str, Any]) -> str | None:
 
 def _desired_discussion_resolved(
     record: StateRecord,
-    prior_status: dict[str, StateRecordStatus | None],
+    prior: StateRecord | None,
 ) -> bool | None:
-    if record.get("status") in SETTLED_STATUSES and prior_status.get(
-        record["issue_id"]
-    ) != record.get("status"):
+    prior_status = prior.get("status") if prior is not None else None
+    if record.get("status") in SETTLED_STATUSES and prior_status != record.get("status"):
         return True
-    if (
-        record.get("human_disposition") == "reopen"
-        and prior_status.get(record["issue_id"]) != "open"
-    ):
+    if record.get("human_disposition") == "reopen" and prior_status != "open":
+        return False
+    # The finding returned after a review confirmed it absent. A thread that a
+    # person resolved while it was still reported has an open prior record.
+    if record.get("status") == "open" and prior is not None and is_auto_resolved(prior):
         return False
     return None
 
@@ -333,14 +333,12 @@ def planned_thread_resolutions(
     records: list[StateRecord], base_records: list[StateRecord]
 ) -> list[tuple[StateRecord, bool]]:
     """Return each threaded record whose resolution must change, with its target."""
-    prior_status: dict[str, StateRecordStatus | None] = {
-        record["issue_id"]: record.get("status") for record in base_records
-    }
+    prior_records = {record["issue_id"]: record for record in base_records}
     resolutions = []
     for record in records:
         if record.get("discussion_id") is None:
             continue
-        desired = _desired_discussion_resolved(record, prior_status)
+        desired = _desired_discussion_resolved(record, prior_records.get(record["issue_id"]))
         if desired is not None:
             resolutions.append((record, desired))
     return resolutions
@@ -530,6 +528,10 @@ def plan_state(
         elif previous is not None and previous.get("status") in HUMAN_HELD_STATUSES:
             status = previous["status"]
             human_disposition = human_disposition or status
+        elif group["decision"] == "fyi" and previous is not None and is_auto_resolved(previous):
+            # An advisory return stays in the summary. Storing it as open would
+            # keep a later surfaced return from reopening the thread.
+            status = "resolved"
         group_plan.record = cast(
             StateRecord,
             _record_for_group(
