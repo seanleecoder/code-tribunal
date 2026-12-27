@@ -1282,6 +1282,7 @@ class PostTests(PostCase):
                         [],
                         [],
                         {record["issue_id"]: command},
+                        None,
                     )
                     result = _initial_post_result(
                         consensus=consensus, manifest=manifest, current_head_sha="head"
@@ -1321,6 +1322,7 @@ class PostTests(PostCase):
                         [],
                         [],
                         {record["issue_id"]: command},
+                        None,
                     )
                     retry_result = _initial_post_result(
                         consensus=consensus, manifest=manifest, current_head_sha="head"
@@ -1684,6 +1686,7 @@ class PostTests(PostCase):
             [group],
             [],
             {},
+            None,
         )
         client = StatePostClient("head", state)
         result = _initial_post_result(
@@ -1733,6 +1736,7 @@ class PostTests(PostCase):
             [group],
             [],
             {},
+            None,
         )
         client = StatePostClient("head", state)
         result = _initial_post_result(

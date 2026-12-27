@@ -52,8 +52,7 @@ preserves the previous disposition for retry.
 Resolving a thread only through the platform UI does not create the durable
 `wontfix` disposition or change the stored record. While reviews still report the
 finding, `post` leaves that thread resolved. The `reopen` command reopens a thread only
-if the stored record is not already open. Deleting the root GitHub review comment also
-removes the identifier needed to resolve or reopen its thread through GraphQL.
+if the stored record is not already open.
 
 ## Findings that return
 
@@ -65,13 +64,27 @@ in the summary; its thread reopens if the finding surfaces later. `wontfix`, `re
 and `resolve` commands still apply, so those threads stay resolved.
 
 A finding whose resolved record was [no longer retained](#retention-and-migrations) gets
-a new thread. If reopening fails, `post` reports `partial_failed` and the next run tries
-again while the record is retained.
+a new thread. If reopening fails, `post` reports `partial_failed` and lists the finding in
+the summary. The next run tries again while the record is retained.
+
+`post` also compares automatically resolved records with the threads it lists. If such a
+thread is open again, its record counts as open. This repairs a run that reopened the
+thread but could not save the ledger. It also applies when a person reopens the thread
+through the platform UI: if the next review still confirms the absence, `post` resolves
+the thread again. Reply `/ai-review reopen` to keep it open.
 
 Release 5.0.0 and earlier do not reopen these threads. They stored the returned finding
 as open and left its thread resolved, which looks the same as a thread resolved through
 the platform UI. Later releases therefore leave a thread hidden that way resolved until
 the finding is confirmed absent and returns again.
+
+## Missing threads
+
+If a finding's saved thread is not in the platform's list, `post` does not try to change
+or recreate it. A surfaced finding is listed in the summary on every run instead, and
+`post_result.json` has a warning that names the thread. Deleting the thread's first
+comment has this effect. A very long list can also be incomplete, so `post` keeps the
+saved identity and uses the thread again if a later run lists it.
 
 ## Retention and migrations
 

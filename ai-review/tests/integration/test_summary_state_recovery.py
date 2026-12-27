@@ -352,13 +352,18 @@ def test_compacted_github_threads_are_not_recovered_as_absent_findings(
     assert post_consensus(client, config, manifest, consensus)["created_discussions"] == 7
     consensus["groups"] = []
     assert post_consensus(client, config, manifest, consensus)["resolved_discussions"] == 7
-    assert len(decode_state_note_body(client.state_notes[0]["body"])["records"]) == 5
+    retained = decode_state_note_body(client.state_notes[0]["body"])["records"]
+    assert len(retained) == 5
+    retained_ids = {record["discussion_id"] for record in retained}
 
+    # Someone reopened the threads whose records were evicted.
     real_listing = client.list_threads
 
     def rest_listing(*args: object) -> list[dict]:
         threads = real_listing(*args)
         for thread in threads:
+            if thread["id"] in retained_ids:
+                continue
             thread["resolved"] = False
             for note in thread["notes"]:
                 note["resolved"] = False

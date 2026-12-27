@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -206,6 +207,36 @@ def index_ai_review_discussions(
             )
         )
     return indexed
+
+
+# Resolution of each bot-owned thread, by thread ID and root note ID. ``None``
+# means that the platform did not report whether the thread is resolved.
+type ThreadStates = Mapping[tuple[str, int], bool | None]
+
+
+def bot_thread_states(discussions: list[dict[str, Any]], *, bot_author_id: int) -> ThreadStates:
+    """Index the listed threads whose root the bot wrote.
+
+    Markers are ignored: a root whose marker was edited away still exists. A
+    listing can be truncated, so a missing thread is not proof of deletion.
+    """
+    states: dict[tuple[str, int], bool | None] = {}
+    for discussion in discussions:
+        notes = discussion.get("notes")
+        root = notes[0] if isinstance(notes, list) and notes else None
+        if not isinstance(root, dict) or note_author_id(root) != bot_author_id:
+            continue
+        thread_id, root_id = discussion.get("id"), root.get("id")
+        if thread_id is None or not isinstance(root_id, int):
+            continue
+        # GitHub threads carry the flag themselves; GitLab puts it on the notes.
+        flags = [
+            flag
+            for flag in (discussion.get("resolved"), root.get("resolved"))
+            if isinstance(flag, bool)
+        ]
+        states[str(thread_id), root_id] = any(flags) if flags else None
+    return states
 
 
 def note_author_id(note: dict[str, Any]) -> int | None:

@@ -137,7 +137,7 @@ class FakeGitHubClient:
             if comment["id"] == comment_id:
                 comment["body"] = body
                 return comment
-        raise RuntimeError("missing comment")
+        raise GitHubReviewPlatformError(f"404 Not Found: comment {comment_id}")
 
     def resolve_thread(
         self,
@@ -146,11 +146,11 @@ class FakeGitHubClient:
         thread_id: str,
         resolved: bool = True,
     ) -> dict[str, Any]:
-        self.resolved_threads[str(thread_id)] = resolved
-        for thread in self.list_threads(project_id_or_path, change_id):
-            if thread["id"] == str(thread_id):
-                return thread
-        return {"id": str(thread_id), "resolved": resolved, "notes": []}
+        for comment in self._comments:
+            if str(comment["id"]) == str(thread_id):
+                self.resolved_threads[str(thread_id)] = resolved
+                return self._thread(comment)
+        raise GitHubReviewPlatformError(f"review thread {thread_id} not found via GraphQL")
 
     def list_state_notes(
         self, project_id_or_path: str | int, change_id: str | int

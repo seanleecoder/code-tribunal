@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ai_review.memory import STATE_NOTE_RE, encode_state_note
+from ai_review.memory import SETTLED_STATUSES, STATE_NOTE_RE, encode_state_note
 from ai_review.notes import SUMMARY_MARKER_RE, note_author_id
 from ai_review.platform import ReviewPlatformError
 from ai_review.platform.gitlab import (
@@ -108,7 +108,21 @@ class FakePostClient:
         self.created += 1
         self.created_positions.append(position)
         self.created_bodies.append(body)
-        return {"id": "discussion", "notes": [{"id": 123}]}
+        suffix = f"-{self.created}" if self.created > 1 else ""
+        thread = {
+            "id": f"discussion{suffix}",
+            "resolved": False,
+            "notes": [
+                {
+                    "id": 122 + self.created,
+                    "body": body,
+                    "position": position,
+                    "author": {"id": self.BOT_ID},
+                }
+            ],
+        }
+        self.discussions.append(thread)
+        return thread
 
     def list_threads(self, project_id: str, change_id: str) -> list[dict[str, Any]]:
         roots = {note.get("id") for thread in self.discussions for note in thread.get("notes", [])}
@@ -118,6 +132,12 @@ class FakePostClient:
             if note["id"] not in roots
         ]
 
+    def _thread(self, thread_id: str) -> dict[str, Any]:
+        for thread in self.discussions:
+            if thread["id"] == thread_id:
+                return thread
+        raise ReviewPlatformError(f"404 Not Found: thread {thread_id}")
+
     def update_comment(
         self,
         project_id: str,
@@ -126,6 +146,10 @@ class FakePostClient:
         comment_id: int,
         body: str,
     ) -> dict[str, Any]:
+        root = self._thread(thread_id)["notes"][0]
+        if root["id"] != comment_id:
+            raise ReviewPlatformError(f"404 Not Found: note {comment_id}")
+        root["body"] = body
         self.updated += 1
         self.updated_notes.append({"discussion_id": thread_id, "note_id": comment_id, "body": body})
         return {"id": comment_id, "body": body}
@@ -177,6 +201,7 @@ class FakePostClient:
         thread_id: str,
         resolved: bool = True,
     ) -> dict[str, Any]:
+        self._thread(thread_id)["resolved"] = resolved
         self.resolve_calls.append({"discussion_id": thread_id, "resolved": resolved})
         return {"id": thread_id, "resolved": resolved}
 
@@ -187,9 +212,20 @@ class DiffFailPostClient(FakePostClient):
 
 
 class StatePostClient(FakePostClient):
-    """A client that starts with a persisted state note already in place."""
+    """A client that starts with a persisted state note and the threads it names."""
 
     def __init__(self, current_head_sha: str, state: dict[str, Any]) -> None:
         super().__init__(current_head_sha)
         self.mr_notes = [{"id": 1, "body": encode_state_note(state), "author": {"id": self.BOT_ID}}]
         self.discussions = [{"id": "note-1", "notes": [dict(self.mr_notes[0])]}]
+        self.discussions += [
+            {
+                "id": record["discussion_id"],
+                "resolved": record["status"] in SETTLED_STATUSES,
+                "notes": [
+                    {"id": record["root_note_id"], "body": "", "author": {"id": self.BOT_ID}}
+                ],
+            }
+            for record in state["records"]
+            if record["discussion_id"] is not None
+        ]

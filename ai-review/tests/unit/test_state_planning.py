@@ -166,6 +166,7 @@ class StatePlanningTests(PostCase):
             [group],
             [],
             {},
+            None,
         )
 
         self.assertEqual(plan.outcome.stale_unverified, 0)
@@ -197,6 +198,7 @@ class StatePlanningTests(PostCase):
             [current_group],
             [],
             {current_group["issue_id"]: "wontfix", stale_group["issue_id"]: "resolve"},
+            None,
         )
 
         planned_by_id = {record["issue_id"]: record for record in plan.planned_records}
@@ -227,6 +229,7 @@ class StatePlanningTests(PostCase):
             [],
             [],
             {},
+            None,
         )
 
         self.assertEqual(plan.planned_records[0]["status"], "resolved")
@@ -248,6 +251,7 @@ class StatePlanningTests(PostCase):
             [],
             [],
             {},
+            None,
         )
 
         self.assertEqual(plan.planned_records[0]["status"], "stale_unverified")
@@ -268,6 +272,7 @@ class StatePlanningTests(PostCase):
             [group],
             [],
             {},
+            None,
         )
 
         self.assertEqual(
@@ -332,6 +337,7 @@ class StatePlanningTests(PostCase):
             [group],
             [],
             {},
+            None,
         )
         outcome = post_inline(
             client,
@@ -375,6 +381,7 @@ class StatePlanningTests(PostCase):
             [group],
             [],
             {group["issue_id"]: "resolve"},
+            None,
         )
 
         finalized = finalize_state(
@@ -429,6 +436,7 @@ class StatePlanningTests(PostCase):
             [group],
             [],
             {group["issue_id"]: "resolve"},
+            None,
         )
 
         finalized = finalize_state(
@@ -472,6 +480,7 @@ class StatePlanningTests(PostCase):
             [group],
             [],
             {group["issue_id"]: "resolve"},
+            None,
         )
         state_plan.planned_records[0]["discussion_id"] = "new-discussion"
         result = _initial_post_result(
@@ -526,6 +535,7 @@ class StatePlanningTests(PostCase):
             [group],
             [],
             {group["issue_id"]: "reopen"},
+            None,
         )
 
         finalized = finalize_state(
@@ -685,6 +695,7 @@ class StatePlanningTests(PostCase):
                 human_disposition=disposition,
             )
 
+        no_thread = {"discussion_id": None, "root_note_id": None}
         cases: list[tuple[str, Any, Any, bool | None]] = [
             ("absent", record("resolved"), record("open"), True),
             ("still absent", record("resolved"), record("resolved"), None),
@@ -698,6 +709,13 @@ class StatePlanningTests(PostCase):
             ("was stale", record("open"), record("stale"), None),
             ("was unverified", record("open"), record("stale_unverified"), None),
             ("new", record("open"), None, None),
+            ("first thread", record("open"), dict(record("resolved"), **no_thread), None),
+            (
+                "first thread, reopen",
+                record("open", "reopen"),
+                dict(record("resolved", "resolve"), **no_thread),
+                None,
+            ),
         ]
         for name, planned, prior, expected in cases:
             with self.subTest(name):

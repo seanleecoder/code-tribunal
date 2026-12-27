@@ -102,7 +102,9 @@ class FakeGitLabClient:
                         {"discussion_id": discussion_id, "note_id": note_id, "body": body}
                     )
                     return copy.deepcopy(note)
-        raise AssertionError(f"unknown discussion note: {discussion_id}/{note_id}")
+        raise GitLabReviewPlatformError(
+            f"404 Not Found: unknown discussion note: {discussion_id}/{note_id}"
+        )
 
     def resolve_thread(
         self,
@@ -118,7 +120,7 @@ class FakeGitLabClient:
                     {"discussion_id": discussion_id, "resolved": resolved}
                 )
                 return copy.deepcopy(discussion)
-        raise AssertionError(f"unknown discussion: {discussion_id}")
+        raise GitLabReviewPlatformError(f"404 Not Found: unknown discussion: {discussion_id}")
 
     def list_state_notes(
         self, project_id_or_path: str | int, merge_request_iid: str | int

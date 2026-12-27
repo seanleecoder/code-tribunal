@@ -165,6 +165,11 @@ lost first-ledger history after a push needs explicit repair. An initial empty
 ledger does not make publication atomic. Revisit stronger recovery only for an
 observed requirement and a separate state/rollback design.
 
+One narrow exception (2026-12-27): `post` corrects an automatically resolved record when
+the thread list it already reads shows that thread open, and lists a finding in the
+summary when its saved thread is missing. It adds no pending state, platform request or
+schema change, and publication is still not atomic.
+
 ## Standing obligations
 
 - Keep the regression gates green: the golden consensus fixtures, the publish
