@@ -43,6 +43,17 @@ artifacts. Network egress limitations must be documented honestly.
 Architecture, testing, and release guidance is indexed under
 [docs/development/](docs/development/README.md).
 
+## Writing docs
+
+- Start with what the reader needs to do or know. Use short, plain sentences.
+- Add to the page that owns the topic, and link to it from elsewhere.
+- Describe current behavior. Mention an older release only while it still affects a
+  migration, rollback, recovery, saved state, security, evidence or a
+  [compatibility path](docs/development/temporary-compatibility.md). Other history
+  belongs in the changelog.
+- Name the test or script instead of retelling its cases.
+- Keep dates, tested scope and limits on evidence and security claims.
+
 ## Candidate canary
 
 The manually dispatched `Candidate Canary` workflow validates a source-bound

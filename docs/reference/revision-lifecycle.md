@@ -1,111 +1,87 @@
 # Finding lifecycle across revisions
 
-A surfaced concern is persisted as a finding record with an `issue_id`, anchor
-context, rendered body hash, disposition, and platform discussion identity.
-Later runs reconcile new consensus against those records.
+Each surfaced finding has a saved record: its issue ID, position, status and thread.
+`post` matches the findings of every new review to these records.
 
 ## Normal progression
 
-1. A new consensus group creates a new record and discussion.
-2. An unrelated edit may move the line; a group that still matches its record
-   by issue ID, source finding, or context hash keeps the record and its
-   discussion and adopts the group's current anchor.
-3. A changed explanation updates the existing discussion when identity still
-   matches.
-4. Sufficient trustworthy reviewers can confirm absence and resolve the record.
-5. A resolved finding that surfaces again reopens its thread.
-6. An ambiguous match goes to the summary rather than being guessed, and an
-   absence too few trustworthy reviewers confirm becomes stale.
+1. A new finding gets a record and a thread.
+2. A finding matches its record by issue ID, source finding or context hash. It keeps its
+   thread even if the line moved, and an explanation that changed updates the thread.
+3. A finding that is no longer reported is resolved if enough eligible reviewers
+   completed. Otherwise it becomes `stale_unverified` and its thread stays open.
+4. A resolved finding that surfaces again [reopens its thread](#findings-that-return).
+5. If a match is ambiguous or its record is already taken, the finding goes to the summary
+   and no thread changes. The candidate records are not resolved as absent, settled ones
+   stay settled, and commands on them still apply.
 
-Reruns against the same state and consensus are designed to update or skip the
-same platform object rather than create a duplicate. This behavior is covered
-by the GitHub and GitLab rerun cases in
+Rerunning the same review updates or skips the same thread instead of posting a new one.
+This needs intact saved state. Tests:
 [`test_publish_e2e.py`](../../ai-review/tests/integration/test_publish_e2e.py),
-the cross-revision remap case in
-[`test_revision_lifecycle_e2e.py`](../../ai-review/tests/integration/test_revision_lifecycle_e2e.py),
-and the unchanged/update/remap cases in
-[`test_post.py`](../../ai-review/tests/unit/test_post.py). It still depends on
-the state record being authentic and available.
+[`test_revision_lifecycle_e2e.py`](../../ai-review/tests/integration/test_revision_lifecycle_e2e.py)
+and [`test_post.py`](../../ai-review/tests/unit/test_post.py).
 
 ## Human dispositions
 
-Reply on the finding's GitLab discussion or GitHub root inline review comment
-with a command on its own line. GitLab requires Developer access or higher;
-GitHub accepts Write, Maintain, or Admin.
+Reply in the finding's thread with a command on its own line. You need Developer access or
+higher on GitLab, or Write, Maintain or Admin on GitHub. The command takes effect when the
+next review reaches `post`; a comment starts no run.
 
-A command takes effect when the next review run reaches its `post` stage; posting a
-comment starts no run.
+| Command | Effect |
+|---|---|
+| `/ai-review resolve` | Resolves the thread |
+| `/ai-review wontfix` | Accepts the risk: resolves the thread and keeps matching findings out of threads in later revisions |
+| `/ai-review refuted` | Rejects the finding as wrong; same effect as `wontfix` |
+| `/ai-review reopen` | Reopens the record, and its thread if the record was not already open |
 
-- `/ai-review resolve`
-- `/ai-review wontfix` — settle a concern without fixing it (accepted risk).
-- `/ai-review refuted` — settle a finding whose validity a maintainer rejects.
-- `/ai-review reopen`
+Commands ignore case. The last command in a comment counts, then the latest authorized
+comment. A later command replaces an earlier one. If your access cannot be verified,
+nothing changes. If the platform fails to resolve the thread, the old status is kept and a
+rerun tries again.
 
-Both `wontfix` and `refuted` resolve the discussion, suppress inline publication
-of matching findings, and persist across revisions and absence. `reopen` restores
-an open record; `resolve` or `wontfix` can replace `refuted`. Existing `wontfix`
-records retain their original disposition. Commands are case-insensitive; the
-last command within a note and then the latest authorized note win. Access that
-cannot be verified leaves the disposition unchanged. A failed platform resolution
-preserves the previous disposition for retry.
-
-Resolving a thread only through the platform UI does not create the durable
-`wontfix` disposition or change the stored record. While reviews still report the
-finding, `post` leaves that thread resolved. The `reopen` command reopens a thread only
-if the stored record is not already open.
+Resolving a thread only with the platform's button changes no record. While reviews still
+report the finding, `post` leaves that thread resolved.
 
 ## Findings that return
 
-Once enough reviewers confirm that a finding is absent, its record is resolved. If a
-later review surfaces the finding again, `post` reopens the same thread. This includes a
-thread that someone had already resolved through the platform UI, because the absence was
-confirmed before the finding returned. A finding that returns only as an FYI entry stays
-in the summary; its thread reopens if the finding surfaces later. `wontfix`, `refuted`
-and `resolve` commands still apply, so those threads stay resolved.
+If a finding was resolved as absent and a later review surfaces it, `post` reopens the same
+thread, even if someone had also resolved it with the button. Threads settled with
+`wontfix`, `refuted` or `resolve` stay resolved. A finding that returns only as FYI stays in
+the summary, and its thread reopens if it surfaces later. If its record was
+[no longer kept](#retention-and-migrations), it gets a new thread.
 
-A finding whose resolved record was [no longer retained](#retention-and-migrations) gets
-a new thread. If reopening fails, `post` reports `partial_failed` and lists the finding in
-the summary. The next run tries again while the record is retained.
+If reopening fails, `post` reports `partial_failed` and lists the finding in the summary.
+The next run tries again while the record is kept.
 
-`post` also compares automatically resolved records with the threads it lists. If such a
-thread is open again, its record counts as open. This repairs a run that reopened the
-thread but could not save the ledger. It also applies when a person reopens the thread
-through the platform UI: if the next review still confirms the absence, `post` resolves
-the thread again. Reply `/ai-review reopen` to keep it open.
+If the thread of an automatically resolved finding is open again, `post` treats the record
+as open. This repairs a run that could not save its state. It also means that if you reopen
+such a thread with the button and the next review still does not find the problem, the
+thread is resolved again. Reply `/ai-review reopen` to keep it open.
 
-Release 5.0.0 and earlier do not reopen these threads. They stored the returned finding
-as open and left its thread resolved, which looks the same as a thread resolved through
-the platform UI. Later releases therefore leave a thread hidden that way resolved until
-the finding is confirmed absent and returns again.
+Release 5.0.0 and earlier left the thread of a returning finding resolved. Later releases
+cannot tell such a thread from one resolved with the button, so it stays resolved until the
+finding is confirmed absent and returns again.
 
 ## Missing threads
 
-If a finding's saved thread is not in the platform's list, `post` does not update, reopen
-or recreate it. A surfaced finding is listed in the summary on every run instead, and
-`post_result.json` has a warning that names the thread. Deleting the thread's first
-comment has this effect. A very long list can also be incomplete, so `post` keeps the
-saved identity and uses the thread again if a later run lists it.
+If the platform's list lacks a finding's saved thread, for example because its first comment
+was deleted or the list was incomplete, `post` does not update, reopen or recreate it. Every
+run lists the surfaced finding in the summary and adds a warning to `post_result.json`. If
+the thread is listed again, `post` uses it again.
 
-When such a finding is confirmed absent, `post` still asks the platform to resolve the
-thread by its saved ID. If that fails, `post` warns and the record stays open, so the next
-run that confirms the absence tries again. For a deleted thread, this warning repeats but
-does not fail the job.
+Once the finding is confirmed absent, `post` still tries to resolve the thread by its saved
+ID. If that fails, it warns, keeps the record open and tries again on the next such run. For
+a deleted thread the warning repeats, but the job does not fail.
 
 ## Retention and migrations
 
-Active records and human dispositions are always retained; automatically
-resolved records and total state size are bounded as described under
-[posting and state](../configuration.md#posting-and-state). Overflow is an
-operational failure that makes the `post` job exit nonzero. Inline threads
-carry a hash of their rendered text alone. The summary comment's hash also
-covers the state saved in it. When a release
-renders an unchanged finding differently, each surfaced bot-authored inline
-thread receives one content refresh on its next run; issue IDs, state records,
-and resolution status remain unchanged. A rollback causes one reverse refresh
-of surfaced threads; `wontfix`, `refuted` and resolved threads are not re-rendered.
-Rolling back across the state v2 cutover requires restoring the saved v1 state with the
-old images while reviews are paused; see the
-[3.0 upgrade](../operations.md#upgrade-to-30).
+Open records and human decisions are always kept. Automatically resolved records and total
+size are [limited](../configuration.md#posting-and-state); exceeding the limit fails `post`.
 
-Rollback after using `refuted` requires the
-[disposition rollback procedure](../operations.md#rollback-after-refuted-has-been-used).
+When a release renders findings differently, the next run refreshes the text of each
+surfaced thread once, and a rollback refreshes it back. IDs, records and resolution do not
+change, and settled threads are not refreshed.
+
+Two rollbacks need extra steps: across the
+[state v2 change in 3.0](../operations.md#upgrade-to-30), which needs the saved v1 state and
+paused reviews, and [after `refuted` was used](../operations.md#rollback-after-refuted-has-been-used).
