@@ -1,27 +1,22 @@
 # Install Code Tribunal on GitHub
 
-This guide installs the canonical workflow for pull requests from branches in
-the same repository. External-fork pull requests are intentionally skipped
-because GitHub does not expose provider secrets to them.
+This installs reviews for pull requests from branches of the same repository. Pull requests
+from external forks are skipped, because GitHub gives them no provider secrets.
 
 ## Prerequisites
 
-- GitHub Actions enabled for the repository.
-- Permission to add workflow files, Actions secrets and variables, and branch
-  protection or rulesets.
-- An OpenRouter API key. Reviews send source code to
-  OpenRouter and the model providers; read
+- GitHub Actions, and permission to add workflows, Actions secrets and variables.
+- An OpenRouter API key. Reviews send source code to OpenRouter and the model providers; read
   [data flow](../SECURITY_MODEL.md#data-flow) first.
 - The commit of a [verified release](README.md#find-and-verify-a-release).
 
+If you still use the copied workflow of a release before 3.0, follow the
+[3.0 upgrade](../operations.md#upgrade-to-30) instead.
+
 ## Install the workflow
 
-Consumers call the
-[reusable workflow](../../.github/workflows/ai-review-reusable.yml) from a small
-caller. A deployment that still uses the copied workflow of a release before 3.0
-follows the [3.0 upgrade](../operations.md#upgrade-to-30).
-
-Create `.github/workflows/ai-review.yml` in the consumer repository:
+Create `.github/workflows/ai-review.yml` in your repository. It calls the
+[reusable workflow](../../.github/workflows/ai-review-reusable.yml):
 
 ```yaml
 name: AI Review
@@ -46,14 +41,12 @@ jobs:
     secrets: inherit
 ```
 
-Replace `FULL_RELEASE_COMMIT_SHA` with the commit of a
-[verified release](README.md#find-and-verify-a-release). That commit pins the
-actions and both container images. Do not use an unreviewed PR branch or change the caller
-to `pull_request_target`. Allow the reusable workflow in your repository's
-Actions settings.
+Replace `FULL_RELEASE_COMMIT_SHA` with the commit of your verified release. It pins the actions
+and both images. Never use an unreviewed branch, and never change the trigger to
+`pull_request_target`. Allow the reusable workflow in your repository's Actions settings.
 
-`secrets: inherit` works within the same organization or enterprise. When your
-caller cannot inherit across that boundary, pass the named secrets instead:
+`secrets: inherit` works only within one organization or enterprise. Otherwise, pass the
+secrets by name:
 
 ```yaml
     secrets:
@@ -61,106 +54,75 @@ caller cannot inherit across that boundary, pass the named secrets instead:
       AI_REVIEW_GITHUB_RESOLVE_TOKEN: ${{ secrets.AI_REVIEW_GITHUB_RESOLVE_TOKEN }}
 ```
 
-GitHub supplies `GITHUB_TOKEN` automatically. Repository and organization
-variables are read from the **caller repository** in the reusable workflow;
-workflow-level `env` in a caller is not inherited. Keep overrides in Actions
-variables, as described below. See GitHub's
-[variable scope](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#configuration-variable-precedence)
-and [reusable-workflow reference](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations).
-
 ## Configure credentials and variables
 
 In **Settings → Secrets and variables → Actions**, create:
 
 | Kind | Name | Required | Purpose |
-|---|---|---:|---|
-| Secret | `OPENROUTER_API_KEY` | yes | Claude, Codex, and OpenCode model calls |
-| Secret | `AI_REVIEW_GITHUB_RESOLVE_TOKEN` | conditional | Fine-grained token for resolve/unresolve; configure it for organization-repository command authorization or whenever the built-in token is rejected |
-| Variable | `AI_REVIEW_REVIEWERS` | optional | Leave unset. A panel needs all three seats, so the only accepted roster is `claude,codex,opencode`, which is the default |
-| Variable | `AI_REVIEW_MANUAL` | optional | Exact `true` disables automatic review jobs; use manual dispatch |
+|---|---|---|---|
+| Secret | `OPENROUTER_API_KEY` | yes | Model calls of all three reviewers |
+| Secret | `AI_REVIEW_GITHUB_RESOLVE_TOKEN` | in organizations, or if the built-in token is rejected | Resolves and reopens threads, and checks who may use commands |
+| Variable | `AI_REVIEW_MANUAL` | no | Exactly `true` turns off automatic reviews; start them with **Run workflow** |
 
-The resolve token should be a fine-grained token restricted to this repository
-and approved by the organization when its policy requires approval. Give it
-Pull requests read/write and Metadata read permissions. GitHub documents
-[Metadata read as the permission for the collaborator lookup endpoint](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user).
-The token also authorizes
-write-level command authors when the short-lived `GITHUB_TOKEN` cannot inspect
-collaborator permissions. On a user-owned repository, commands from the owner
-can instead use GitHub's signed `OWNER` association. Organization repositories
-normally report authorized users as `MEMBER` or `COLLABORATOR`, so configure the
-resolve token there for command authorization. Ordinary comments and state
-continue to use `GITHUB_TOKEN`.
+GitHub supplies `GITHUB_TOKEN`, which posts the comments and state.
 
-Runtime reviewer and policy variables are listed in the
-[environment reference](../configuration.md#environment-variables). Leave them
-unset for shipped defaults. State-load failures always stop prepare.
+**The resolve token** is a fine-grained token for this repository only, with Pull requests
+read/write and
+[Metadata read](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user).
+Your organization may have to approve it. In a repository owned by a user, the owner's
+commands work without it.
 
-The shipped default models are inexpensive ones for checking that the installation
-works. Before you rely on the reviews, choose a
-[production profile](../configuration.md#production-modeleffort-recommendations) and
-set both the model and the effort for every seat.
+**Choose your models.** The default models are cheap ones for testing the installation.
+Before you rely on the reviews, set the model and effort of every seat from a
+[production profile](../configuration.md#production-modeleffort-recommendations).
+
+Set these and all other [settings](../configuration.md#environment-variables) as Actions
+variables of the calling repository or its organization. `env` in the calling workflow
+[has no effect](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations).
 
 ## Branch protection
 
-**Code Tribunal is informational and requires no status check.** It publishes
-review threads and a summary; it never decides whether a change may merge. There
-is no gate job to require.
+**No status check is required.** Code Tribunal never decides whether a change may merge.
 
-If you want the review to have *run* before a merge, you may require the
-`ai-review / post` check instead. This name includes the caller's job ID; confirm
-the exact check name on a completed run if you rename that job. Understand what
-that gives you:
+You can require the check `ai-review / post` to see that a review was published. The name
+starts with the job ID of your caller. Two limits apply:
 
-- it reports whether publication completed, not what the review found. A
-  `blocker` finding posts a thread and `post` still succeeds;
-- it does not cover a run whose `prepare` job never started. `post` is gated on
-  `prepare` succeeding, and a pull request that `prepare` declines produces no
-  `post` check at all.
+- It says nothing about findings: `post` succeeds even with a `blocker`.
+- It does not cover a run whose `prepare` was skipped or failed, because `post` does not run
+  then.
 
-`Require conversation resolution` is a reasonable repository policy if you want
-posted threads acknowledged before merge, but it is your policy, not a Code
-Tribunal requirement, and Code Tribunal does not enable it for you.
+You can also turn on `Require conversation resolution` if you want threads answered before a
+merge.
 
 ## First run and verification
 
-Open a same-repository pull request with a small, reviewable change. Confirm:
+Open a small pull request from a branch of the same repository, and check:
 
-1. `prepare`, reviewer, `consensus`, and `post` jobs ran.
-2. `ai-review-inputs`, reviewer, consensus, and post artifacts exist.
-3. The summary comment, which holds the review state, is authored by
-   `github-actions[bot]`.
-4. Any surfaced finding is posted once and rerunning updates rather than
-   duplicates it.
-5. `out/post/post_result.json` reports `status: success` and the `post` job
-   exited 0. A `blocker` finding does not change either.
+1. The `prepare`, reviewer, `consensus` and `post` jobs ran, and each left its artifacts,
+   starting with `ai-review-inputs`.
+2. `github-actions[bot]` wrote one summary comment. It also holds the review state.
+3. The summary's health is `full`. If not, see [troubleshooting](../TROUBLESHOOTING.md).
+4. `out/post/post_result.json` says `status: success`.
+5. Running it again updates the threads and does not duplicate them.
 
-Every published run creates or refreshes one summary comment, headed by the
-review health. Seeing a green run with a summary comment and no threads is
-normal: findings may all be FYI, or a surfaced finding may use summary fallback
-when an inline comment cannot be posted. See the
-[surfacing rule](../reference/consensus.md#grouping-and-independent-support).
-Check the health headline to tell a clean change from a panel that lost seats.
+A summary without threads is normal: there may be nothing to report, or
+[only one reviewer supported a finding](../reference/consensus.md#grouping-and-independent-support).
 
-Use [troubleshooting](../TROUBLESHOOTING.md) if a job is quiet or fails. What the
-project has proven live, and its limits, is indexed in the
-[evidence index](../evidence/README.md).
-
-Point developers to [reading a review](../reading-a-review.md).
+Show your developers [reading a review](../reading-a-review.md). The
+[evidence index](../evidence/README.md) lists what has been tested live.
 
 ## Update or roll back
 
-Update the caller's `uses:` SHA to one reviewed Code Tribunal release commit.
-Both images and the implementation move together. Read the **Upgrade** section of
-every release in between in the [changelog](../../CHANGELOG.md) first. Upgrading from a release
-before 3.0 follows the [3.0 upgrade](../operations.md#upgrade-to-30). To roll
-back, restore the previous caller SHA and rerun against a fresh PR revision;
-do not reuse old prepare/reviewer artifacts across versions. Some rollbacks need
-[extra steps](../operations.md#upgrades-and-rollbacks).
+**To update,** read the **Upgrade** section of every release in between in the
+[changelog](../../CHANGELOG.md), then change the commit in `uses:` to the new verified release.
+Before 3.0, follow the [3.0 upgrade](../operations.md#upgrade-to-30).
+
+**To roll back,** restore the previous commit and start a new run. Do not reuse artifacts of
+the other version. Some rollbacks need [more steps](../operations.md#upgrades-and-rollbacks).
 
 ## Uninstall
 
-Remove `.github/workflows/ai-review.yml` and delete Code Tribunal secrets and
-variables. If your ruleset or branch protection requires the `ai-review / post` check,
-delete that entry too, or the branch stays blocked on a check that will never
-report again. Existing bot comments remain as
-review history and can be removed according to repository policy.
+1. If a rule requires `ai-review / post`, remove it, or merges stay blocked.
+2. Delete `.github/workflows/ai-review.yml` and the Code Tribunal secrets and variables.
+
+The comments stay until you delete them.
