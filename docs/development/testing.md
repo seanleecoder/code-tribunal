@@ -1,163 +1,70 @@
 # Testing strategy
 
-Tests are organized by the boundary they protect:
+| Folder | Protects |
+|---|---|
+| `unit/` | Parsing, configuration, adapters, consensus, posting, workflows, release tools |
+| `contract/` | Both platforms behaving alike, and golden consensus cases |
+| `integration/` | Prepare and publish on fake platforms, and threads across revisions |
+| `security/` | Hostile model text and authentic state |
 
-- `unit/` pins parsing, configuration, adapters, consensus, posting, and
-  workflow contracts.
-- `contract/` keeps platform implementations and golden consensus cases aligned.
-- `integration/` exercises prepare and publish behavior across fake platforms
-  (`test_publish_e2e.py`), and the cross-revision thread lifecycle
-  (`test_revision_lifecycle_e2e.py`).
-- `security/` covers hostile model text and state authenticity.
+- When behavior changes, update the smallest relevant test and any golden file.
+- Run `make update-golden` only when you mean to change the reducer's contract, and review the
+  diff.
+- Test everything that writes or admits an artifact against the shipped JSON schemas, with real
+  artifacts.
+- People review documented defaults, schema versions and job names against their
+  [authorities](../decisions/0003-product-invariants-and-complexity-envelope.md#sources-of-truth).
+  `make docs-check` checks only links.
 
-Repository CI runs `make quality`. Live platform checks run in the Candidate
-Canary before each release, because local fakes cannot prove protected-variable
-behavior, platform token scope, required-check configuration, or real container
-registry pulls. See the [release process](release-process.md).
-
-When behavior changes, update the smallest relevant test and any schema-backed
-golden file. Run `make update-golden` only for an intentional reducer contract
-change and review the generated diff.
-
-Test artifact producers and admission boundaries against the shipped JSON
-schemas, with concrete artifacts; see [module ownership](architecture.md#module-ownership).
-
-`make test` invokes pytest directly with coverage. `make docs-check` uses the
-pinned native Lychee binary to check local Markdown links and anchors. GitLab
-installation examples are validated by the pipeline-trust tests. Release tooling
-is covered by `test_check_release.py`, which builds throwaway repositories and a
-fixture signing key. IDs in the temporary-compatibility register are checked
-against their code markers by `test_temporary_compatibility.py`.
+CI runs `make quality`; see [setup](setup.md). Fakes cannot prove protected variables, token
+scopes, required checks or registry pulls. The
+[Candidate Canary](release-process.md) tests those live before each release.
 
 ## Image gates
 
-`scripts/smoke_image.sh claude|codex|opencode <reviewer-image>` runs one CLI's gate
-inside the reviewer image with `--network none`: a `stock` container, then a
-`faults` container without `DAC_OVERRIDE` and `DAC_READ_SEARCH`. The image workflow
-runs all three unconditionally, including on CLI pin bumps, before image handoff.
+`scripts/smoke_image.sh SUITE IMAGE` tests a built image without network access. The image
+workflow runs all five suites on every image build, before the images are handed on.
 
-`scripts/smoke_harness.py` holds the shared plumbing: the loopback provider's
-server, case inputs, the instrumented runner process, the unreadable-file fault and
-case collection. Each `scripts/smoke_<cli>.py` keeps only that CLI's provider
-protocol and its cases. Every case runs even after a failure, under an overall
-bound, and setup and transport failures count as failures. When a CLI changes, add
-or change a case; do not weaken one. The harness and drivers never ship.
+| Suite | Proves | Cases |
+|---|---|---|
+| `base` | Imports, stage commands and shipped files work on a read-only root | [`smoke_packaged.py`](../../scripts/smoke_packaged.py) |
+| `reviewer` | The same, plus licences, CLI packages and a mock review, critique and consensus | [`smoke_packaged.py`](../../scripts/smoke_packaged.py) |
+| `claude` | Repository tools work, and a critique gets none | [`smoke_claude.py`](../../scripts/smoke_claude.py) |
+| `codex` | The same, plus no shell, no writes and a pinned tool list | [`smoke_codex.py`](../../scripts/smoke_codex.py) |
+| `opencode` | Batches, every effort level, permissions, no credentials in tools, pinned `rg` | [`smoke_opencode.py`](../../scripts/smoke_opencode.py) |
 
-`scripts/smoke_image.sh base|reviewer <image>` runs `scripts/smoke_packaged.py`
-inside that image, also without a network and on a read-only root. It checks only
-what a build can get wrong: imports, stage commands, shipped resources, licences and
-CLI packages, plus a mock review, critique and consensus for every active seat. It
-does not rerun the checkout suite, and no test code or fixture ships.
+The three CLI suites run the real CLI and the shipped launcher against a scripted provider in the
+same container. No credential is used. Each suite uses two containers: `stock`, and `faults`,
+where root cannot bypass file permissions, so an unreadable file really fails. They all prove that:
 
-The OpenCode gate's cases are listed in
-[SUPPLY_CHAIN.md](../../ai-review/images/SUPPLY_CHAIN.md).
+- an answer does not count if every repository call failed, even if it is valid;
+- a missing file or an empty search is a normal result;
+- a later successful call makes the run usable again;
+- files outside the snapshot cannot be read.
 
-## Codex image gate
+When a CLI changes, add or change a case; never weaken one. A failed gate, or one that did not
+run, blocks the merge and the release. A fake CLI, an invented model ID, `--version` or a Termux
+run is no substitute. The logs contain the output needed for new
+[fixtures](../../ai-review/tests/fixtures/claude/README.md).
 
-`scripts/smoke_image.sh codex <reviewer-image>` runs the real pinned
-Codex CLI, its shipped adapter and registry arguments inside the reviewer image
-with `--network none` and default container security options. A scripted
-loopback Responses provider drives code-mode tool calls; no credential or paid
-provider is used. The loopback runner forwards the allowed certificate-path
-variables and requires the two default CA bundle paths in the reviewer image.
-Only the provider URL is redirected.
+OpenCode reports a broken `rg` as an empty search, which no health rule can detect. The
+`rg-execution` case is the proof that the pinned `rg` runs.
 
-Codex runs without a shell (see the
-[ADR-0003 amendment](../decisions/0003-product-invariants-and-complexity-envelope.md#amendment-2026-11-17-no-shell-codex)).
-Its cases are:
+### Codex image gate
 
-- Both configured models read a random snapshot-only sentinel through
-  `mcp__repo__read_file`; an empty review and a tool-free critique stay usable,
-  and critiques are offered no repository tool.
-- Listing and grep find the sentinel, and each call's own result is checked, so a
-  failed listing or search cannot hide behind a later success; a no-match search
-  returns a successful empty result. A tool-reported missing file and recovery
-  after one stay usable, and so does a provider stream dropped before completion: Codex reports the reconnect as a top-level
-  `error` event, retries once, and completes. That notice is the only top-level
-  error the parser admits, so a reworded notice fails this case.
-- Containment, for each of the two models: traversal and absolute paths are
-  refused, and protected bytes outside the snapshot never reach the model. `exec_command`/`write_stdin` are
-  absent at runtime. Both review and critique set `approval_policy="never"`
-  with `--sandbox read-only`. The probe calls `apply_patch` and requires an
-  explicit read-only sandbox rejection. A failed approval request does not
-  qualify. The trusted parent independently checks that snapshot bytes are unchanged.
-  The code-mode and direct tool sets are pinned, and `ALL_TOOLS` must list the
-  repository tools, because Codex defers MCP tools in code mode.
-- Verified filesystem faults run in a second container that drops only
-  `DAC_OVERRIDE` and `DAC_READ_SEARCH`. The copied sentinel is mode 000, and each
-  case first proves that precondition from the runner process. A failed read or
-  search must reach the stream as a failed call (an item `error`, not a
-  tool-reported result). A run whose attempts all failed this way is unusable
-  even though the stub answers. A later successful call recovers the run. An
-  invalid search pattern stays a tool-reported result.
-- Negative controls: a terminal provider failure, a missing code-mode host
-  (named from Codex's startup item), an unavailable tool server, and a
-  credential in the tool server's environment all yield unusable outcomes. The
-  last two must also show their own cause in Codex's stderr (a missing command,
-  or a server that started and refused), so a rejected override cannot pass
-  them. Malformed and truncated streams, a host that fails to open a session,
-  and searches that all time out are covered by the codec's and tool server's
-  unit tests.
+The Codex suite uses two real model IDs, `openai/gpt-6.1-sol` and the configured default, because
+model metadata decides which tools Codex offers. It fails if:
 
-## Claude image gate
+- the tool list changes, or `ALL_TOOLS` does not name the repository tools;
+- `apply_patch` is not refused by the read-only sandbox itself;
+- Codex words its reconnect notice differently. That notice is the only top-level error the
+  decoder accepts.
 
-`scripts/smoke_image.sh claude <reviewer-image>` runs the real pinned
-Claude CLI through the image's own runner, registry argv and admission with
-`--network none`. Only `ANTHROPIC_BASE_URL` is redirected, to a scripted
-loopback Messages provider; no credential or paid provider is used. The stub
-sends each repository call only after the previous call's result comes back.
+## Real models
 
-- The stock container covers `Read`, `Grep` and `Glob`. Each must return the
-  snapshot-only sentinel or file. A critique must be offered no repository tool.
-- A second container drops only `DAC_OVERRIDE` and `DAC_READ_SEARCH`.
-  - A matched `Read` control must still succeed.
-  - The fault case reads the copied sentinel at mode 000. The CLI must report
-    `EACCES: permission denied, open '<path>'` and still supply the scripted
-    answer in a non-error terminal result. The runner must record
-    `model_error` with its repository-tool health diagnostic. Each fault case
-    first proves its precondition from the runner process.
-  - These stay `success`:
-    - a missing file, a no-match search, and `Grep` or `Glob` on a missing path;
-    - an invalid `Grep` pattern and an invalid `Read` input;
-    - a fault or a refusal followed by a successful read.
-  - A `Read` outside the copied root is refused. With no other call, the runner
-    must record `model_error`: that review saw nothing beyond the diff.
-- The wrapper's scratch is a container-local tmpfs, so a rootful daemon leaves
-  nothing on the host.
-
-The [captured streams](../../ai-review/tests/fixtures/claude/README.md) behind
-the codec's benign allowlist came from the same harness.
-
-Local Termux runs exercise the codec and driver logic, not Linux image
-acceptance. The image gate proves the tool path with a scripted model that
-already knows the tool names. A
-[paid real-model check](https://github.com/seanleecoder/code-tribunal/actions/runs/44086897649)
-before release established that the configured default model discovers the
-deferred tools: it called `grep` and `read_file`, read an unchanged file the diff
-called into, and completed without command execution.
-
-The Candidate Canary panel adds a gateway caller whose behavior depends on the
-unchanged demo access helper on GitHub and GitLab. The generated panel jobs pin
-the candidate reviewer image and invoke the shipped launcher. The trusted runner
-asks Claude, Codex and OpenCode to inspect the helper. After normal review
-admission it records each seat's result from the transport that seat's codec
-already admitted. That is Codex's execution stream, Claude's stream-json, or the
-OpenCode session history, which the client reports as one boolean through a
-runner-owned file outside the snapshot and the artifacts. A completed,
-content-bearing `Read`/`read`/`read_file` or search result must contain content
-from the helper. A requested path, a model's claim, an empty result or a no-match
-search does not count. Each seat writes `canary/<reviewer>-repo-read.json`, with
-a short fixed reason when the read was not observed, and
-each collector accepts only the matching review job's own file. The panel
-validator checks every witness against the seat, run, effective configuration,
-platform, fixture and reviewer image. The panel summary identifies each tested
-model and reports `repository_read: true` for the three seats.
-Build the candidate images from a source revision that includes the runner's
-canary capture. Ordinary reviews may complete with no findings or tool calls.
-The separate lifecycle campaign exercises live inline anchoring on a modified
-existing file.
-
-Configuration tables, headings, ordinary prose, and backticked code/test names
-are reviewed by people rather than a documentation-policy checker. Review
-changes to documented defaults, schema versions, and job names against their
-[authorities](../decisions/0003-product-invariants-and-complexity-envelope.md#sources-of-truth).
+A scripted provider already knows the tool names. That a real model finds them is shown by a
+[paid check](https://github.com/seanleecoder/code-tribunal/actions/runs/44086897649) of the
+default Codex model and, for each release, by the canary's panel campaign: all three reviewers
+must read a helper file that the change does not touch. Only a successful tool result with content
+from that file counts; see
+[`canary_repo_read.py`](../../ai-review/src/ai_review/canary_repo_read.py).

@@ -1,29 +1,66 @@
-# AI Review image supply-chain pins
+# Image supply chain
 
-The reviewer image keeps mutable package inputs in reviewed repository files:
+## What is pinned
 
-- `package.json` and `package-lock.json` pin npm-distributed reviewer CLIs and npm integrity metadata. The builder prunes, in the same layer as `npm ci`, only content verified by that install: the platform package that `opencode.exe` is hard-linked from, OpenCode's second x64 variant, and Codex's voice runtime and bundled bubblewrap. Claude Code is proprietary, so nothing in its packages is removed or changed. The final stage copies with `cp -a` to keep the hard link between `claude.exe` and its platform package; without it the image would hold the binary twice. Codex's native code-mode host stays in the integrity-verified package: model metadata can require it independently of the `code_mode` feature flag. The final stage requires a native executable host and logs its installed size.
-- Codex and OpenCode share `/usr/local/bin/rg`. It links to the executable in the Codex platform package under the `pathDir` declared by `codex-package.json`. The npm lockfile covers that package, including ripgrep. There is no separate ripgrep download or version pin.
-- `licenses/` holds the notices and licence texts for the bundled CLIs and ships as `/opt/ai-review/licenses`. The repository's Apache-2.0 licence covers only Code Tribunal's own code and ships as `/opt/ai-review/LICENSE`. The images carry no `org.opencontainers.image.licenses` label, because one licence expression cannot describe their contents accurately.
-- `python-constraints.txt` pins the direct and transitive Python packages installed into the base image.
-- `base.Dockerfile` pins the Python base image by digest, and `reviewer.Dockerfile` uses the same digest as its standalone-build default.
-- Every GitHub Actions workflow pins actions by full commit SHA with a comment naming the upstream tag, and every job container by digest. `make workflow-pins` runs zizmor's `unpinned-uses`, `unpinned-images` and `ref-version-mismatch` audits over them.
+| Input | Pinned in |
+|---|---|
+| Reviewer CLIs | `package.json` and `package-lock.json`, with npm integrity hashes |
+| Python packages in the base image | `python-constraints.txt`, including indirect ones |
+| Python and Node base images | `base.Dockerfile` and `reviewer.Dockerfile`, by digest |
+| GitHub actions and job containers | The workflows, by commit SHA or digest |
+| `ca-certificates` and `git` | **Not pinned.** They come from Debian when the base image is rebuilt. A repository snapshot would fix this, but would delay security updates |
 
-## Refresh process
+`make supply-chain` and `make workflow-pins` check these pins.
 
-[Renovate](../../renovate.json), installed as the hosted app, opens one grouped pull request a week for updates to the npm CLIs, the Python pins, the base and builder image digests, and the action SHAs. Major updates get their own pull request, and fixes for known vulnerabilities in direct npm and Python dependencies are opened at once. It never touches the `ai-review-base` and `ai-review-reviewer` pins, which only a release commit changes (step 8). A Renovate pull request is gated like any other: `make quality`, and the image workflow's `build-preflight` job, which builds both images and runs the probes in step 7. Review the upstream release notes before merging one.
+- `rg` comes from the Codex package, and OpenCode uses the same file.
+- The reviewer image has no Node runtime. The build fails if a CLI is no longer a native program.
+- `reviewer.Dockerfile` explains which files are removed from the CLI packages. Nothing is removed
+  from Claude Code, which is proprietary.
+- `licenses/` ships as `/opt/ai-review/licenses`. The images have no licence label, because one
+  licence cannot describe their contents.
 
-1. Renovate updates the npm CLI versions in `package.json` and the lockfile together. To do it by hand, regenerate the lockfile from `ai-review/images` with `npm install --package-lock-only` under the pinned Node builder. The final image ships no Node runtime: `claude` and `opencode` link to their native executables, `codex` is an exec shim that sets the environment its `codex.js` launcher would, and the build fails if a pin moves any of them back to a JavaScript entry point.
-2. Renovate updates the Python pins in `python-constraints.txt` and `requirements-dev.txt` together, as part of that pull request. It does not re-resolve the transitive set, so when an update moves a dependency's requirements, refresh the constraints from a clean resolver in the same pull request.
-3. Renovate updates the base image tag and digest in `base.Dockerfile` and the `AI_REVIEW_BASE_IMAGE` default in `reviewer.Dockerfile` together, and `make supply-chain` fails if they differ. By hand, inspect the registry manifest, for example `docker buildx imagetools inspect python:3.15.2-slim-trixie`, and update both.
-4. Renovate refreshes the Node builder digest in `reviewer.Dockerfile`; `make supply-chain` requires every `FROM` to stay digest-pinned. The builder tracks the stable Current line, not LTS.
-5. A Codex update can change ripgrep for both reviewers. Check the version in the image build log and run both reviewers’ image gates in step 7. If the manifest or its `rg` disappears, investigate the package layout before upgrading. An OpenCode update needs no ripgrep refresh.
-   For any npm CLI update, also compare the upstream licence files with `licenses/` at the new tag, including the ripgrep version Codex bundles and the Bun version OpenCode embeds, and update `THIRD_PARTY_NOTICES.md` if a text, a component or our pruning changed. For Codex, take Ratatui's licence from the release that `codex-rs/Cargo.lock` pins. For OpenCode, take Bun's licence file from the version in OpenCode's `packageManager` field, then recheck the recorded tags and the list of components without an individual notice. When a text is added or removed, also update the expected paths in `test_distribution_contract.py`. No check detects an upstream licence change.
-6. Renovate updates action SHAs and their tag comments in the workflows, including the canonical `.github/workflows/ai-review-reusable.yml`. In CI, zizmor's `ref-version-mismatch` audit checks that each comment names the tag of its SHA.
-7. Run `make supply-chain workflow-pins`, the repository test suite, and a local `docker build` of the reviewer image. The pinned artifacts are `x86_64`, so pass `--platform linux/amd64` on an arm64 host. The build verifies the native npm entry point after pruning, absence of Node and ambient `/etc/opencode` configuration, required `serve --stdio` flags, and that the executable on the fixed search path is the Codex package’s native `rg`. Then run `scripts/smoke_image.sh opencode <reviewer-image>`. It is an unconditional `build-preflight` step, so it gates pull requests and image publication. Its search-tool case checks pinned binary selection against ambient decoys and reads native v2 agent/session permissions. The batch cases drive the shipped client against a scripted loopback provider for review and critique: exact nonempty batches, in-root read/glob/grep, external read/mutation denial, ancestor configuration/instruction suppression, every supported effort at the provider boundary, failed/ambiguous/empty answers, tool credential scrubbing, and failure before provider contact when the image’s `rg` link is hidden. It also covers repository-tool health: a missing file, a no-match search, `grep` and `glob` on a missing directory (which must report `Search path does not exist:`), and an outside-root refusal must stay usable. A second container drops only `DAC_OVERRIDE` and `DAC_READ_SEARCH`. In it, a matched read control must succeed. A read of a copied file at mode 000 must make the run unusable through the tool-health check rather than the download guard, and a later successful read recovers the run. These cases print the tool parts as `OPENCODE_TOOL_PARTS` for fixture capture. The pinned server reports a present but failing rg as a completed `No matches found` grep, which no tool-health rule can tell apart from an empty search. The rg-execution case above is what proves the pinned rg runs. The gate runs with `--network none` and prints selected redacted v2 responses and statuses to the job log for fixture capture. Local fake-CLI tests and a successful `--version` do not prove runtime feasibility; an unexecuted or failing image gate remains a merge/release blocker.
-   Run `scripts/smoke_image.sh codex <reviewer-image>` and `scripts/smoke_image.sh claude <reviewer-image>` too. The unconditional Linux/amd64 Codex gate uses the real Codex model IDs (`openai/gpt-6.1-sol`, whose metadata requires code mode, and the configured default), the shipped registry/adapter and a scripted loopback Responses provider under `--network none`. Its cases are listed in [the testing guide](../../docs/development/testing.md#codex-image-gate). It prints advertised tools, tool results, event streams, CLI exit and adapter outcome for fixture capture. Do not substitute a synthetic model ID, fake CLI or `--version` check.
-8. After the trusted `main` publication succeeds, copy the source commit and both digests from the workflow summary. Update `.github/workflows/ai-review-reusable.yml` and `ai-review/ci/review.gitlab-ci.yml` together; update `AI_REVIEW_TRUSTED_IMAGE_SHA` in the GitLab template to that same source commit. Digest changes remain reviewed rather than being committed automatically by the publishing workflow.
+## Updates
 
-## Residual apt limits
+[Renovate](../../renovate.json) opens one grouped pull request a week, separate ones for major
+versions, and one at once for a known vulnerability in a direct npm or Python dependency. It never
+changes the `ai-review-base` and `ai-review-reviewer` pins.
 
-The base image installs Debian `ca-certificates` and `git` from the Trixie apt repositories without exact package-version pins. Apt repository snapshots would improve byte-for-byte rebuilds, but add mirror operations and security-update latency. The pinned base-image digest and Python/npm lock inputs keep the application-layer tools reproducible; apt drift is limited to explicit rebuilds after the base digest is intentionally refreshed.
+For each update:
+
+1. Read the upstream release notes.
+2. **Python:** if a package's requirements changed, refresh `python-constraints.txt` from a clean
+   resolver in the same pull request. Renovate does not do this.
+3. **Any CLI:** [check the licences](#licence-review).
+4. **Codex:** check the `rg` version in the build log, because OpenCode uses it too. If `rg` or
+   `codex-package.json` is gone, study the new package layout before you upgrade.
+5. **Node:** stay on the stable Current line, not LTS.
+6. Run `make supply-chain workflow-pins` and the tests, build the images, and run the
+   [image gates](../../docs/development/testing.md#image-gates). CI does all of this too. On an
+   arm64 host, build with `--platform linux/amd64`.
+
+To update by hand:
+
+- **npm:** run `npm install --package-lock-only` in `ai-review/images` with the pinned Node image.
+- **Python base image:** find the digest with
+  `docker buildx imagetools inspect python:<version>-slim-trixie`. Change `base.Dockerfile` and the
+  default in `reviewer.Dockerfile` together.
+
+### Licence review
+
+No check detects an upstream licence change. For every CLI update:
+
+1. Compare the upstream licence files at the new tag with `licenses/`. Include the ripgrep version
+   that Codex bundles and the Bun version that OpenCode embeds.
+2. **Codex:** take Ratatui's licence from the release that `codex-rs/Cargo.lock` pins.
+3. **OpenCode:** take Bun's licence from the version in the `packageManager` field. Recheck the
+   recorded tags and the list of components without their own notice.
+4. Update `THIRD_PARTY_NOTICES.md` if a text, a component or the files we remove changed.
+5. If you add or remove a text, update the expected paths in `test_distribution_contract.py`.
+
+## Pin new images
+
+After the images are published from `main`, copy the source commit and both digests from the
+workflow summary. Change `.github/workflows/ai-review-reusable.yml` and
+`ai-review/ci/review.gitlab-ci.yml` together, and set `AI_REVIEW_TRUSTED_IMAGE_SHA` to that commit.
+Only a release commit does this; see the
+[release process](../../docs/development/release-process.md).
