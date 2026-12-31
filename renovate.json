@@ -8,9 +8,15 @@
   },
   "packageRules": [
     {
-      "description": "One weekly pull request; majors get their own. Vulnerability fixes skip the group and schedule.",
+      "description": "One weekly pull request for non-major updates; vulnerability fixes skip the group and schedule.",
       "matchPackageNames": ["*"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
       "groupName": "weekly dependency updates"
+    },
+    {
+      "description": "Keep major updates in separate pull requests, overriding any inherited preset grouping.",
+      "matchUpdateTypes": ["major"],
+      "groupName": null
     },
     {
       "description": "Release identity: re-pinned by hand in the release commit (ADR-0004 decision 4).",
